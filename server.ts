@@ -6,6 +6,12 @@ import fs from "fs";
 import { GoogleGenAI } from "@google/genai";
 import { adminAuth, adminDb, adminStorage } from "./firebase-admin";
 import multer from 'multer';
+import crypto from "crypto";
+import {
+  calculateCommissionPreviewInternal,
+  processOrderCommissionsAuthoritative,
+  refundOrderCommissionsAuthoritative,
+} from "./src/services/commissionEngine";
 
 dotenv.config();
 
@@ -94,6 +100,7 @@ const memoryCollections = [
   "referral_chains",
   "chain_histories",
   "commission_transactions",
+  "commission_rules",
   "product_level_commissions",
   "performance_levels",
   "partner_performances",
@@ -106,7 +113,7 @@ const memoryCollections = [
   "shopping_carts",
   "wishlists",
   "product_reviews",
-  "customer_addresses",
+  "customer_delivery_addresses",
   "coupons",
   "order_delivery_tracking",
   "order_delivery_requests",
@@ -468,15 +475,705 @@ app.put('/api/products/:id/image', requireAuthenticatedRequest, upload.single('i
   }
 });
 
+app.post("/api/payment/test-connection", async (req, res) => {
+  try {
+    const { merchant_key, merchant_salt, environment } = req.body || {};
+    const key = String(merchant_key || "").trim();
+
+    // merchant_salt arrives base64-encoded from the client; fall back to the raw value if decoding fails
+    let salt = String(merchant_salt || "").trim();
+    try {
+      const decoded = Buffer.from(salt, "base64").toString("utf-8");
+      if (decoded) salt = decoded;
+    } catch {
+      // keep raw salt value
+    }
+
+    if (!key || !salt) {
+      return res.status(400).json({ success: false, error: "Merchant key and salt are required" });
+    }
+
+    const dummyTxnId = `verify_${Date.now()}`;
+    const hash = crypto.createHash("sha512").update(`${key}|verify_payment|${dummyTxnId}|${salt}`).digest("hex");
+    const payuUrl = environment === "Production"
+      ? "https://info.payu.in/merchant/postservice.php?form=2"
+      : "https://test.payu.in/merchant/postservice.php?form=2";
+
+    const payuResponse = await fetch(payuUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ key, command: "verify_payment", var1: dummyTxnId, hash }).toString(),
+    });
+
+    const rawText = await payuResponse.text();
+    let data: any = null;
+    try { data = JSON.parse(rawText); } catch { data = null; }
+
+    if (!payuResponse.ok || !data) {
+      return res.json({ success: false, error: `Could not reach PayU (HTTP ${payuResponse.status}). Check the environment and network connectivity.` });
+    }
+
+    // PayU returns "Invalid Hash" both for a genuine key/salt mismatch and for accounts that
+    // haven't enabled Webservice API access in the PayU dashboard, so surface actionable guidance.
+    if (data.status === 0 && /invalid hash/i.test(data.msg || "")) {
+      return res.json({
+        success: false,
+        error: `PayU: ${data.msg} — double-check the Merchant Salt matches your PayU dashboard exactly, and confirm "Webservice API" access is enabled for this merchant account.`
+      });
+    }
+
+    const authFailurePattern = /invalid key|authentication fail|merchant.*not found|invalid request/i;
+    if (data.status === 0 && authFailurePattern.test(data.msg || "")) {
+      return res.json({ success: false, error: `PayU: ${data.msg || "Invalid merchant key"}` });
+    }
+
+    return res.json({ success: true, message: "Merchant credentials verified with PayU" });
+  } catch (error: any) {
+    console.error("[API] /api/payment/test-connection error:", error);
+    return res.status(502).json({ success: false, error: error?.message || "Unable to reach the PayU gateway" });
+  }
+});
+
+// ==========================================
+// REFERRAL & COMMISSION ENGINE (ROLLING 5-LEVEL)
+// ==========================================
+
+async function ensureDefaultCommissionRules() {
+  try {
+    const rules = await getCollectionDocs("commission_rules");
+    const defaultRules = rules.filter((r: any) => !r.product_id && !r.partner_id && r.source === "Default");
+    if (defaultRules.length === 0) {
+      const initialDefaults = [
+        { id: "rule_default_l1", level: 1, commission_type: "Percentage", commission_value: 10, source: "Default", status: "Active", created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+        { id: "rule_default_l2", level: 2, commission_type: "Percentage", commission_value: 8, source: "Default", status: "Active", created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+        { id: "rule_default_l3", level: 3, commission_type: "Percentage", commission_value: 6, source: "Default", status: "Active", created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+        { id: "rule_default_l4", level: 4, commission_type: "Percentage", commission_value: 4, source: "Default", status: "Active", created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+        { id: "rule_default_l5", level: 5, commission_type: "Percentage", commission_value: 2, source: "Default", status: "Active", created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+      ];
+      for (const rule of initialDefaults) {
+        await saveCollectionDoc("commission_rules", rule);
+      }
+    }
+  } catch (err) {
+    console.warn("[COMMISSION] Failed to seed default rules:", err);
+  }
+}
+
+async function ensureDefaultPartnerLevels() {
+  try {
+    const levels = await getCollectionDocs("performance_levels");
+    if (levels.length === 0) {
+      const initialLevels = [
+        { id: "level_bronze", level_name: "Bronze", sales_amount: 0, sales_period: "Monthly", bonus_commission: 0, status: "Active", created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+        { id: "level_silver", level_name: "Silver", sales_amount: 50000, sales_period: "Monthly", bonus_commission: 2, status: "Active", created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+        { id: "level_gold", level_name: "Gold", sales_amount: 200000, sales_period: "Monthly", bonus_commission: 5, status: "Active", created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+        { id: "level_platinum", level_name: "Platinum", sales_amount: 500000, sales_period: "Monthly", bonus_commission: 8, status: "Active", created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+        { id: "level_diamond", level_name: "Diamond", sales_amount: 1000000, sales_period: "Monthly", bonus_commission: 10, status: "Active", created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+      ];
+      for (const lvl of initialLevels) {
+        await saveCollectionDoc("performance_levels", lvl);
+      }
+    }
+  } catch (err) {
+    console.warn("[COMMISSION] Failed to seed partner levels:", err);
+  }
+}
+
+// Seeding functions called after server is listening
+
+async function resolveEffectiveCommissionRate(productId: string, beneficiaryPartnerId: string, level: number): Promise<{ rate: number; ruleId: string; source: string }> {
+  const rules = await getCollectionDocs("commission_rules");
+  const activeRules = rules.filter((r: any) => r.status === "Active" && Number(r.level) === level);
+
+  // 1. Partner + Product Override
+  const partnerProductOverride = activeRules.find((r: any) => r.partner_id === beneficiaryPartnerId && r.product_id === productId);
+  if (partnerProductOverride) {
+    return { rate: Number(partnerProductOverride.commission_value), ruleId: partnerProductOverride.id, source: "Partner Override" };
+  }
+
+  // 2. Product Level Rule
+  const productRule = activeRules.find((r: any) => r.product_id === productId && (!r.partner_id || r.partner_id === null));
+  if (productRule) {
+    return { rate: Number(productRule.commission_value), ruleId: productRule.id, source: "Product Rule" };
+  }
+
+  // 3. System Default Rule
+  const defaultRule = activeRules.find((r: any) => (!r.product_id || r.product_id === null) && (!r.partner_id || r.partner_id === null) && r.source === "Default");
+  if (defaultRule) {
+    return { rate: Number(defaultRule.commission_value), ruleId: defaultRule.id, source: "System Default" };
+  }
+
+  const fallbackRates: Record<number, number> = { 1: 10, 2: 8, 3: 6, 4: 4, 5: 2 };
+  return { rate: fallbackRates[level] || 0, ruleId: "system_fallback", source: "System Default Fallback" };
+}
+
+async function evaluatePartnerLevel(partnerId: string) {
+  try {
+    const referrals = await getCollectionDocs("referrals");
+    const partner = referrals.find((r: any) => r.id === partnerId || r.referralId === partnerId);
+    if (!partner) return;
+
+    const orders = await getCollectionDocs("sales_orders");
+    const partnerOrders = orders.filter((o: any) => 
+      o.referralCode === partner.referralId || 
+      o.customerId === partner.id
+    );
+
+    const totalSales = partnerOrders.reduce((sum: number, o: any) => sum + Number(o.totalValue || 0), 0);
+
+    const levels = await getCollectionDocs("performance_levels");
+    const activeLevels = levels
+      .filter((l: any) => l.status === "Active")
+      .sort((a: any, b: any) => Number(b.sales_amount) - Number(a.sales_amount));
+
+    const qualifiedLevel = activeLevels.find((l: any) => totalSales >= Number(l.sales_amount));
+
+    if (qualifiedLevel && partner.partnerLevelId !== qualifiedLevel.id) {
+      await saveCollectionDoc("referrals", {
+        ...partner,
+        totalSales,
+        partnerLevelId: qualifiedLevel.id,
+        partnerLevelName: qualifiedLevel.level_name
+      });
+    }
+  } catch (err) {
+    console.warn("[COMMISSION] Partner level qualification error:", err);
+  }
+}
+
+async function processOrderCommissionsInternal(orderId: string, processedByAdminId?: string): Promise<{ success: boolean; count: number; transactions: any[]; totalCommissionPosted?: number; error?: string }> {
+  return processOrderCommissionsAuthoritative(orderId, processedByAdminId, getCollectionDocs, saveCollectionDoc);
+}
+
+async function refundOrderCommissionsInternal(orderId: string, reason: string = "Order Refunded", processedByAdminId?: string): Promise<{ success: boolean; reversedCount: number; error?: string }> {
+  return refundOrderCommissionsAuthoritative(orderId, reason, processedByAdminId, getCollectionDocs, saveCollectionDoc);
+}
+
+app.get("/api/admin/referral-partners", async (req, res) => {
+  try {
+    const customers = await getCollectionDocs("customers");
+    const referrals = await getCollectionDocs("referrals");
+    const users = await getCollectionDocs("users");
+
+    const adminUserIds = new Set(users.map((u: any) => String(u.id)));
+    const adminUserEmails = new Set(users.map((u: any) => String(u.email || "").toLowerCase()).filter(Boolean));
+    const adminUserMobiles = new Set(users.map((u: any) => String(u.mobileNumber || "").replace(/\D/g, "")).filter(Boolean));
+
+    // CUSTOMERS table is single source of truth for referral identity
+    const customerPartners = customers.map((c: any) => {
+      const legacy = referrals.find((r: any) => r.id === c.id || r.referralId === c.referralCode || (r.mobileNumber && c.mobileNumber && r.mobileNumber.replace(/\D/g, "") === c.mobileNumber.replace(/\D/g, "")));
+      return {
+        id: c.id,
+        referralId: c.referralCode || c.customerId || `REF-${c.id}`,
+        name: c.name || "Unnamed Customer",
+        mobileNumber: c.mobileNumber || "",
+        email: c.email || "",
+        address: c.address || "",
+        status: c.status || legacy?.status || "Active",
+        referredById: c.referredById || legacy?.referredById || legacy?.parentId,
+        partnerLevelId: c.partnerLevelId || legacy?.partnerLevelId,
+        partnerLevelName: c.partnerLevelName || legacy?.partnerLevelName,
+        totalSales: c.totalSales || legacy?.totalSales || c.totalSpent || 0,
+        commissionEarned: c.commissionEarned || legacy?.commissionEarned || 0,
+        commissionPayable: c.commissionPayable || legacy?.commissionPayable || 0,
+        commissionPaid: c.commissionPaid || legacy?.commissionPaid || 0,
+      };
+    });
+
+    // Exclude administrative users from legacy referrals
+    const extraLegacy = referrals.filter((r: any) => {
+      if (customers.some((c: any) => c.id === r.id)) return false;
+      if (adminUserIds.has(String(r.id)) || adminUserIds.has(String(r.userId))) return false;
+      if (r.email && adminUserEmails.has(String(r.email).toLowerCase())) return false;
+      if (r.mobileNumber && adminUserMobiles.has(String(r.mobileNumber).replace(/\D/g, ""))) return false;
+      return true;
+    });
+
+    return res.json({ success: true, partners: [...customerPartners, ...extraLegacy] });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to fetch referral partners" });
+  }
+});
+
+app.get("/api/admin/referral-partners/:id", async (req, res) => {
+  try {
+    const customers = await getCollectionDocs("customers");
+    const referrals = await getCollectionDocs("referrals");
+
+    const customer = customers.find((c: any) => c.id === req.params.id || c.customerId === req.params.id || c.referralCode === req.params.id);
+    if (customer) {
+      const legacy = referrals.find((r: any) => r.id === customer.id);
+      const partner = {
+        id: customer.id,
+        referralId: customer.referralCode || customer.customerId || `REF-${customer.id}`,
+        name: customer.name || "Unnamed Customer",
+        mobileNumber: customer.mobileNumber || "",
+        email: customer.email || "",
+        address: customer.address || "",
+        status: customer.status || legacy?.status || "Active",
+        referredById: customer.referredById || legacy?.referredById || legacy?.parentId,
+        partnerLevelId: customer.partnerLevelId || legacy?.partnerLevelId,
+        partnerLevelName: customer.partnerLevelName || legacy?.partnerLevelName,
+        totalSales: customer.totalSales || legacy?.totalSales || customer.totalSpent || 0,
+        commissionEarned: customer.commissionEarned || legacy?.commissionEarned || 0,
+        commissionPayable: customer.commissionPayable || legacy?.commissionPayable || 0,
+        commissionPaid: customer.commissionPaid || legacy?.commissionPaid || 0,
+      };
+      return res.json({ success: true, partner });
+    }
+
+    const partner = referrals.find((r: any) => r.id === req.params.id || r.referralId === req.params.id);
+    if (!partner) return res.status(404).json({ error: "Referral partner not found" });
+    return res.json({ success: true, partner });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to fetch partner" });
+  }
+});
+
+app.get("/api/admin/partner-levels", async (req, res) => {
+  try {
+    const levels = await getCollectionDocs("performance_levels");
+    return res.json({ success: true, levels });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to fetch partner levels" });
+  }
+});
+
+app.post("/api/admin/partner-levels", async (req, res) => {
+  try {
+    const { level_name, sales_amount, sales_period, bonus_commission, status } = req.body;
+    if (!level_name) return res.status(400).json({ error: "level_name is required" });
+    const id = `level_${Date.now()}`;
+    const payload = {
+      id,
+      level_name: String(level_name).trim(),
+      sales_amount: Number(sales_amount || 0),
+      sales_period: sales_period || "Monthly",
+      bonus_commission: Number(bonus_commission || 0),
+      status: status || "Active",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+    await saveCollectionDoc("performance_levels", payload);
+    return res.json({ success: true, partnerLevel: payload });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to create partner level" });
+  }
+});
+
+app.put("/api/admin/partner-levels/:id", async (req, res) => {
+  try {
+    const id = req.params.id;
+    const existing = (await getCollectionDocs("performance_levels")).find((l: any) => l.id === id);
+    if (!existing) return res.status(404).json({ error: "Partner level not found" });
+
+    const updated = {
+      ...existing,
+      ...req.body,
+      id,
+      updated_at: new Date().toISOString()
+    };
+    await saveCollectionDoc("performance_levels", updated);
+    return res.json({ success: true, partnerLevel: updated });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to update partner level" });
+  }
+});
+
+app.patch("/api/admin/partner-levels/:id/status", async (req, res) => {
+  try {
+    const id = req.params.id;
+    const { status } = req.body;
+    const existing = (await getCollectionDocs("performance_levels")).find((l: any) => l.id === id);
+    if (!existing) return res.status(404).json({ error: "Partner level not found" });
+
+    const updated = { ...existing, status, updated_at: new Date().toISOString() };
+    await saveCollectionDoc("performance_levels", updated);
+    return res.json({ success: true, partnerLevel: updated });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to update partner level status" });
+  }
+});
+
+app.get("/api/admin/commission-rules", async (req, res) => {
+  try {
+    const rules = await getCollectionDocs("commission_rules");
+    return res.json({ success: true, rules });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to fetch commission rules" });
+  }
+});
+
+app.post("/api/admin/commission-rules", async (req, res) => {
+  try {
+    const { product_id, partner_id, level, commission_type, commission_value, source, status } = req.body;
+    if (!level || Number(level) < 1 || Number(level) > 5) {
+      return res.status(400).json({ error: "Level must be between 1 and 5" });
+    }
+    const id = `rule_${Date.now()}`;
+    const payload = {
+      id,
+      product_id: product_id || null,
+      partner_id: partner_id || null,
+      level: Number(level),
+      commission_type: commission_type || "Percentage",
+      commission_value: Number(commission_value || 0),
+      source: source || (partner_id ? "Partner" : product_id ? "Product" : "Default"),
+      status: status || "Active",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+    await saveCollectionDoc("commission_rules", payload);
+    return res.json({ success: true, rule: payload });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to create commission rule" });
+  }
+});
+
+app.put("/api/admin/commission-rules/:id", async (req, res) => {
+  try {
+    const id = req.params.id;
+    const existing = (await getCollectionDocs("commission_rules")).find((r: any) => r.id === id);
+    if (!existing) return res.status(404).json({ error: "Commission rule not found" });
+
+    const updated = {
+      ...existing,
+      ...req.body,
+      id,
+      updated_at: new Date().toISOString()
+    };
+    await saveCollectionDoc("commission_rules", updated);
+    return res.json({ success: true, rule: updated });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to update commission rule" });
+  }
+});
+
+app.patch("/api/admin/commission-rules/:id/status", async (req, res) => {
+  try {
+    const id = req.params.id;
+    const { status } = req.body;
+    const existing = (await getCollectionDocs("commission_rules")).find((r: any) => r.id === id);
+    if (!existing) return res.status(404).json({ error: "Commission rule not found" });
+
+    const updated = { ...existing, status, updated_at: new Date().toISOString() };
+    await saveCollectionDoc("commission_rules", updated);
+    return res.json({ success: true, rule: updated });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to update commission rule status" });
+  }
+});
+
+app.get("/api/admin/products/:id/commission-rules", async (req, res) => {
+  try {
+    const productId = req.params.id;
+    const rules = await getCollectionDocs("commission_rules");
+    const productRules = rules.filter((r: any) => r.product_id === productId);
+    return res.json({ success: true, productId, rules: productRules });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to fetch product commission rules" });
+  }
+});
+
+app.put("/api/admin/products/:id/commission-rules", async (req, res) => {
+  try {
+    const productId = req.params.id;
+    const { levels } = req.body;
+    if (!levels || typeof levels !== "object") {
+      return res.status(400).json({ error: "levels map is required" });
+    }
+
+    const rules = await getCollectionDocs("commission_rules");
+    const savedRules: any[] = [];
+
+    for (let lvl = 1; lvl <= 5; lvl++) {
+      if (levels[lvl] !== undefined) {
+        const existing = rules.find((r: any) => r.product_id === productId && Number(r.level) === lvl && (!r.partner_id || r.partner_id === null));
+        const val = Number(levels[lvl]);
+        if (existing) {
+          const updated = { ...existing, commission_value: val, updated_at: new Date().toISOString() };
+          await saveCollectionDoc("commission_rules", updated);
+          savedRules.push(updated);
+        } else {
+          const created = {
+            id: `rule_prod_${productId}_l${lvl}`,
+            product_id: productId,
+            partner_id: null,
+            level: lvl,
+            commission_type: "Percentage",
+            commission_value: val,
+            source: "Product",
+            status: "Active",
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString()
+          };
+          await saveCollectionDoc("commission_rules", created);
+          savedRules.push(created);
+        }
+      }
+    }
+    return res.json({ success: true, productId, rules: savedRules });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to update product commission rules" });
+  }
+});
+
+app.get("/api/admin/partners/:id/commission-overrides", async (req, res) => {
+  try {
+    const partnerId = req.params.id;
+    const rules = await getCollectionDocs("commission_rules");
+    const overrides = rules.filter((r: any) => r.partner_id === partnerId);
+    return res.json({ success: true, partnerId, overrides });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to fetch partner overrides" });
+  }
+});
+
+app.put("/api/admin/partners/:id/commission-overrides", async (req, res) => {
+  try {
+    const partnerId = req.params.id;
+    const { product_id, level, commission_value, status } = req.body;
+    if (!product_id || !level) {
+      return res.status(400).json({ error: "product_id and level are required" });
+    }
+
+    const rules = await getCollectionDocs("commission_rules");
+    const existing = rules.find((r: any) => r.partner_id === partnerId && r.product_id === product_id && Number(r.level) === Number(level));
+
+    if (existing) {
+      const updated = {
+        ...existing,
+        commission_value: Number(commission_value),
+        status: status || existing.status,
+        updated_at: new Date().toISOString()
+      };
+      await saveCollectionDoc("commission_rules", updated);
+      return res.json({ success: true, override: updated });
+    } else {
+      const created = {
+        id: `rule_override_${partnerId}_${product_id}_l${level}`,
+        partner_id: partnerId,
+        product_id,
+        level: Number(level),
+        commission_type: "Percentage",
+        commission_value: Number(commission_value),
+        source: "Partner",
+        status: status || "Active",
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      };
+      await saveCollectionDoc("commission_rules", created);
+      return res.json({ success: true, override: created });
+    }
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to update partner override" });
+  }
+});
+
+app.get("/api/admin/commission-transactions", async (req, res) => {
+  try {
+    const txs = await getCollectionDocs("commission_transactions");
+    return res.json({ success: true, transactions: txs });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to fetch commission transactions" });
+  }
+});
+
+app.get("/api/admin/commission-transactions/:id", async (req, res) => {
+  try {
+    const txs = await getCollectionDocs("commission_transactions");
+    const tx = txs.find((t: any) => t.id === req.params.id);
+    if (!tx) return res.status(404).json({ error: "Commission transaction not found" });
+    return res.json({ success: true, transaction: tx });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to fetch transaction" });
+  }
+});
+
+app.post("/api/admin/commission-transactions/process-order/:orderId", async (req, res) => {
+  const result = await processOrderCommissionsInternal(req.params.orderId);
+  if (!result.success && result.error) {
+    return res.status(400).json(result);
+  }
+  return res.json(result);
+});
+
+app.post("/api/admin/commission-transactions/refund-order/:orderId", async (req, res) => {
+  const reason = req.body?.reason || "Admin triggered refund";
+  const result = await refundOrderCommissionsInternal(req.params.orderId, reason);
+  return res.json(result);
+});
+
+app.patch("/api/admin/commission-transactions/:id/status", async (req, res) => {
+  try {
+    const id = req.params.id;
+    const { status } = req.body;
+    const validStatuses = ["PENDING", "CONFIRMED", "PAYABLE", "PAID", "REVERSED"];
+    if (!validStatuses.includes(status)) {
+      return res.status(400).json({ error: "Invalid status value" });
+    }
+
+    const txs = await getCollectionDocs("commission_transactions");
+    const tx = txs.find((t: any) => t.id === id);
+    if (!tx) return res.status(404).json({ error: "Commission transaction not found" });
+
+    const updated = {
+      ...tx,
+      status,
+      paid_at: status === "PAID" ? new Date().toISOString() : tx.paid_at,
+      confirmed_at: status === "CONFIRMED" ? new Date().toISOString() : tx.confirmed_at
+    };
+    await saveCollectionDoc("commission_transactions", updated);
+    return res.json({ success: true, transaction: updated });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to update transaction status" });
+  }
+});
+
+// ==========================================
+// AUTHORITATIVE COMMISSION ENGINE ENDPOINTS
+// ==========================================
+
+// 1. Calculate / Preview Commission
+app.post("/api/commissions/calculate", async (req, res) => {
+  try {
+    const result = await calculateCommissionPreviewInternal(req.body, getCollectionDocs);
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+    return res.json({ success: true, data: result });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Failed to calculate commission" });
+  }
+});
+
+// 2. Post / Process Commission
+app.post("/api/commissions/process", async (req, res) => {
+  try {
+    const { orderId, processedByAdminId } = req.body;
+    if (!orderId) {
+      return res.status(400).json({ success: false, error: "orderId is required" });
+    }
+    const result = await processOrderCommissionsAuthoritative(
+      orderId,
+      processedByAdminId,
+      getCollectionDocs,
+      saveCollectionDoc
+    );
+    if (!result.success && result.error) {
+      return res.status(400).json(result);
+    }
+    return res.json({ success: true, data: result });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Failed to process commission" });
+  }
+});
+
+// 3. Customer Commission Endpoints (Server-Authoritative Read)
+app.get("/api/customers/:customerId/commissions", async (req, res) => {
+  try {
+    const customerId = req.params.customerId;
+    const txs = await getCollectionDocs("commission_transactions");
+    const customerCommissions = txs.filter(
+      (t: any) =>
+        String(t.beneficiary_partner_id) === String(customerId) ||
+        String(t.beneficiary_customer_id) === String(customerId)
+    );
+    return res.json({ success: true, customerId, commissions: customerCommissions });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to fetch customer commissions" });
+  }
+});
+
+app.get("/api/customers/:customerId/referrals", async (req, res) => {
+  try {
+    const customerId = req.params.customerId;
+    const customers = await getCollectionDocs("customers");
+    const referrals = await getCollectionDocs("referrals");
+    const all = [...customers, ...referrals];
+
+    const downline = all.filter(
+      (c: any) => String(c.referredById || c.parentId || c.sponsorId) === String(customerId)
+    );
+    return res.json({ success: true, customerId, referrals: downline });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to fetch customer referrals" });
+  }
+});
+
+app.get("/api/customers/:customerId/earnings", async (req, res) => {
+  try {
+    const customerId = req.params.customerId;
+    const customers = await getCollectionDocs("customers");
+    const referrals = await getCollectionDocs("referrals");
+    const record =
+      customers.find((c: any) => c.id === customerId || c.customerId === customerId) ||
+      referrals.find((r: any) => r.id === customerId || r.referralId === customerId);
+
+    if (!record) return res.status(404).json({ error: "Customer not found" });
+
+    return res.json({
+      success: true,
+      customerId,
+      earnings: {
+        commissionEarned: Number(record.commissionEarned || 0),
+        commissionPayable: Number(record.commissionPayable || 0),
+        commissionPaid: Number(record.commissionPaid || 0),
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to fetch customer earnings" });
+  }
+});
+
+// 4. Admin Recalculate Endpoint
+app.post("/api/admin/commission-transactions/recalculate", async (req, res) => {
+  try {
+    const { orderId, processedByAdminId } = req.body;
+    if (!orderId) return res.status(400).json({ error: "orderId is required" });
+
+    // Step 1: Refund/reverse existing commissions for order
+    await refundOrderCommissionsAuthoritative(
+      orderId,
+      "Admin Recalculation",
+      processedByAdminId,
+      getCollectionDocs,
+      saveCollectionDoc
+    );
+
+    // Step 2: Re-process order commissions authoritatively
+    const result = await processOrderCommissionsAuthoritative(
+      orderId,
+      processedByAdminId,
+      getCollectionDocs,
+      saveCollectionDoc
+    );
+
+    return res.json({ success: true, orderId, result });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Recalculation failed" });
+  }
+});
+
 app.all("/api/*", (req, res) => {
   res.status(404).json({ error: `API endpoint ${req.originalUrl} not found` });
 });
 
 async function startServer() {
-  if (process.env.NODE_ENV !== "production") {
-    const vite = await createViteServer({ server: { middlewareMode: true } });
+  const isProduction =
+    process.env.NODE_ENV === "production" ||
+    Boolean(process.env.K_SERVICE) ||
+    Boolean(process.env.FIREBASE_CONFIG) ||
+    Boolean(process.argv[1]?.includes("dist"));
+
+  if (!isProduction) {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "custom"
+    });
     app.use(vite.middlewares);
     app.use("*", async (req, res, next) => {
+      if (req.originalUrl.startsWith("/api")) return next();
       const url = req.originalUrl;
       try {
         let template = fs.readFileSync(path.join(process.cwd(), "index.html"), "utf-8");
@@ -490,11 +1187,18 @@ async function startServer() {
   } else {
     const staticPath = path.resolve(process.cwd(), "dist");
     app.use(express.static(staticPath));
-    app.get("*", (req, res) => res.sendFile(path.join(staticPath, "index.html")));
+    app.get("*", (req, res) => {
+      if (req.originalUrl.startsWith("/api")) return res.status(404).json({ error: `API endpoint ${req.originalUrl} not found` });
+      res.sendFile(path.join(staticPath, "index.html"));
+    });
   }
 
-  app.listen(PORT, () => {
-    console.log(`Server running on http://localhost:${PORT}`);
+  const HOST = "0.0.0.0";
+  app.listen(PORT, HOST, () => {
+    console.log(`[SERVER] Running on http://${HOST}:${PORT} (production=${isProduction})`);
+    // Run database seeding non-blockingly after listening on port
+    ensureDefaultCommissionRules().catch((err) => console.warn("[COMMISSION] Seeding rules warning:", err));
+    ensureDefaultPartnerLevels().catch((err) => console.warn("[COMMISSION] Seeding levels warning:", err));
   });
 }
 

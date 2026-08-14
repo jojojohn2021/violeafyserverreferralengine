@@ -3,17 +3,14 @@ import { CRMProvider, useCRM } from './store';
 import { BrandConfig } from './types';
 import RoleSelector from './components/RoleSelector';
 import DashboardView from './components/DashboardView';
-import LeadManagementView from './components/LeadManagementView';
 import TasksCalendarView from './components/TasksCalendarView';
 import PerformanceTrackingView from './components/PerformanceTrackingView';
 import WhatsAppIntegrationView from './components/WhatsAppIntegrationView';
 import SecurityControlView from './components/SecurityControlView';
 import CustomerManagementView from './components/CustomerManagementView';
-import ReferralManagementView from './components/ReferralManagementView';
 import LoginScreen from './components/LoginScreen';
 import UserManagementView from './components/UserManagementView';
 import SalesOrdersView from './components/SalesOrdersView';
-import PartnerPayoutsView from './components/PartnerPayoutsView';
 import FruitsFlowersLogo from './components/FruitsFlowersLogo';
 import ReferralPartnerHubView from './components/ReferralPartnerHubView';
 import SelfieCaptureModal from './components/SelfieCaptureModal';
@@ -28,7 +25,7 @@ import {
   LogOut, Receipt, Coins, Layout, Sparkles, ShoppingBag, Settings, Loader2
 } from 'lucide-react';
 
-type ModuleTab = 'dashboard' | 'customers' | 'leads' | 'sales_orders' | 'schedules' | 'performance' | 'whatsapp' | 'security' | 'referrals' | 'users' | 'payouts' | 'commission_setting' | 'influencer_marketing' | 'shopping' | 'settings';
+type ModuleTab = 'dashboard' | 'customers' | 'sales_orders' | 'schedules' | 'performance' | 'whatsapp' | 'security' | 'referrals' | 'users' | 'influencer_marketing' | 'shopping' | 'settings';
 
 function CRMAppShell() {
   const { 
@@ -94,12 +91,9 @@ function CRMAppShell() {
     { id: 'dashboard', name: 'KPI Intelligence', icon: BarChart3, moduleCheck: 'Dashboard' },
     { id: 'shopping', name: 'Shopping Platform', icon: ShoppingBag, moduleCheck: 'Dashboard' },
     { id: 'settings', name: 'Settings', icon: Settings, moduleCheck: 'Dashboard' },
-    { id: 'leads', name: 'Lead Acquisition', icon: Users, moduleCheck: 'Leads' },
     { id: 'referrals', name: 'Dashboard', icon: Gift, moduleCheck: 'Referral Hub' },
     { id: 'sales_orders', name: 'Invoices', icon: Receipt, moduleCheck: 'Sales Orders' },
     { id: 'customers', name: 'Customer Directory', icon: UserCheck, moduleCheck: 'Customer Directory' },
-    { id: 'commission_setting', name: 'Commission Setting', icon: Coins, moduleCheck: 'Referral Hub' },
-    { id: 'payouts', name: 'Partner Payouts', icon: Coins, moduleCheck: 'Referral Hub' },
     { id: 'schedules', name: 'Task & Calendar Sync', icon: Calendar, moduleCheck: 'Tasks & Calendar' },
     { id: 'performance', name: 'Products Settings', icon: TrendingUp, moduleCheck: 'Products & Clients' },
     { id: 'whatsapp', name: 'WhatsApp Automation', icon: MessageSquare, moduleCheck: 'WhatsApp Integration' },
@@ -112,7 +106,7 @@ function CRMAppShell() {
   const visibleNavigation = navigationItems.filter(item => hasAccess(item.moduleCheck, 'read'));
 
   const displayedNavs = currentUser?.role === 'Referral Team'
-    ? navigationItems.filter(item => item.id === 'dashboard' || item.id === 'referrals' || item.id === 'leads' || item.id === 'sales_orders' || item.id === 'shopping')
+    ? navigationItems.filter(item => item.id === 'dashboard' || item.id === 'referrals' || item.id === 'sales_orders' || item.id === 'shopping')
     : currentUser?.role === 'Support'
       ? navigationItems.filter(item => item.id !== 'security' && item.id !== 'users')
       : navigationItems;
@@ -224,9 +218,6 @@ function CRMAppShell() {
               {activeTab === 'settings' && <SettingsView />}
               {activeTab === 'customers' && <CustomerManagementView />}
               {activeTab === 'referrals' && <ReferralPartnerHubView />}
-              {activeTab === 'commission_setting' && <ReferralManagementView viewMode="directory" />}
-              {activeTab === 'payouts' && <PartnerPayoutsView />}
-              {activeTab === 'leads' && <LeadManagementView />}
               {activeTab === 'sales_orders' && <SalesOrdersView />}
               {activeTab === 'schedules' && <TasksCalendarView />}
               {activeTab === 'performance' && <PerformanceTrackingView />}
@@ -265,15 +256,15 @@ function CRMAppShell() {
             <span className="text-[10px] uppercase font-bold tracking-tight">Shop</span>
           </button>
 
-          {/* Quick Tab 3: Leads */}
+          {/* Quick Tab 3: Customers */}
           <button
-            onClick={() => handleNavigate('leads')}
+            onClick={() => handleNavigate('customers')}
             className={`flex flex-col items-center justify-center gap-0.5 py-1 px-3 rounded-xl transition cursor-pointer active:scale-95 ${
-              activeTab === 'leads' ? 'text-green-600 font-extrabold' : 'text-slate-500 hover:text-slate-800'
+              activeTab === 'customers' ? 'text-green-600 font-extrabold' : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            <Users className="w-5 h-5" />
-            <span className="text-[10px] uppercase font-bold tracking-tight">Leads</span>
+            <UserCheck className="w-5 h-5" />
+            <span className="text-[10px] uppercase font-bold tracking-tight">Customers</span>
           </button>
 
           {/* Quick Tab 4: Invoices */}

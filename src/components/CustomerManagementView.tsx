@@ -11,7 +11,8 @@ import { INDIAN_STATES_AND_DISTRICTS, INDIAN_STATES_LIST } from '../data/indianS
 
 export default function CustomerManagementView() {
   const { 
-    hasAccess, customers, addCustomer, updateCustomer, deleteCustomer, currentUser, referrals, addCustomAuditLog 
+    hasAccess, customers, addCustomer, updateCustomer, deleteCustomer, currentUser, referrals, addCustomAuditLog,
+    customerDeliveryAddresses, addCustomerDeliveryAddress, updateCustomerDeliveryAddress, deleteCustomerDeliveryAddress
   } = useCRM();
 
   // Search and regional filters
@@ -42,6 +43,11 @@ export default function CustomerManagementView() {
   const [tier, setTier] = useState<'Platinum' | 'Gold' | 'Silver' | 'Bronze'>('Silver');
   const [partnerName, setPartnerName] = useState('');
   const [password, setPassword] = useState('');
+  const [onboardingTab, setOnboardingTab] = useState<'profile' | 'addresses'>('profile');
+  const [addressManagerCustomer, setAddressManagerCustomer] = useState<CustomerPerformance | null>(null);
+  const [deliveryAddressForm, setDeliveryAddressForm] = useState({
+    name: '', mobileNumber: '', addressLine: '', city: '', district: '', state: '', pincode: '', isDefault: true
+  });
 
   // Auto-set the logged-in partner's name when form opens or user changes
   React.useEffect(() => {
@@ -368,7 +374,7 @@ export default function CustomerManagementView() {
   };
 
   // Form handlers
-  const handleAddNewCustomer = (e: React.FormEvent) => {
+  const handleAddNewCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!hasAccess('Customer Directory', 'create')) return;
 
@@ -381,7 +387,12 @@ export default function CustomerManagementView() {
       return;
     }
 
-    addCustomer({
+    let generatedCustomerId = '';
+    do {
+      generatedCustomerId = `CUS-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+    } while (customers.some(customer => customer.customerId === generatedCustomerId));
+    const created = await addCustomer({
+      customerId: generatedCustomerId,
       name: name.trim(),
       company: company.trim() || 'Individual',
       email: email.trim() || 'n/a',
@@ -399,6 +410,20 @@ export default function CustomerManagementView() {
       password: password.trim() || '1234'
     });
 
+    if (created && address.trim()) {
+      await addCustomerDeliveryAddress({
+        customerId: generatedCustomerId,
+        name: name.trim(),
+        mobileNumber: mobileNumber.trim(),
+        addressLine: address.trim(),
+        city: district.trim() || 'N/A',
+        district: district.trim() || 'N/A',
+        state: stateName.trim() || 'N/A',
+        pincode: pincode.trim() || 'N/A',
+        isDefault: true
+      });
+    }
+
     // Reset fields
     setName('');
     setCompany('');
@@ -410,6 +435,7 @@ export default function CustomerManagementView() {
     setPincode('');
     setTier('Silver');
     setPassword('');
+    setOnboardingTab('profile');
     if (currentUser && currentUser.role === 'Referral Team') {
       setPartnerName(currentUser.name);
     } else {
@@ -417,6 +443,33 @@ export default function CustomerManagementView() {
     }
     setIsAdding(false);
     setValidationError(null);
+  };
+
+  const openAddressManager = (customer: CustomerPerformance) => {
+    setAddressManagerCustomer(customer);
+    setDeliveryAddressForm({
+      name: customer.name,
+      mobileNumber: customer.mobileNumber,
+      addressLine: '',
+      city: customer.district || '',
+      district: customer.district || '',
+      state: customer.state || '',
+      pincode: customer.pincode || '',
+      isDefault: customerDeliveryAddresses.filter(address => address.mobileNumber === customer.mobileNumber || address.customerId === (customer.customerId || customer.id)).length === 0
+    });
+  };
+
+  const handleAddDeliveryAddress = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addressManagerCustomer || !deliveryAddressForm.addressLine.trim()) return;
+    await addCustomerDeliveryAddress({
+      ...deliveryAddressForm,
+      customerId: addressManagerCustomer.customerId || addressManagerCustomer.id,
+      name: deliveryAddressForm.name.trim(),
+      mobileNumber: deliveryAddressForm.mobileNumber.trim(),
+      addressLine: deliveryAddressForm.addressLine.trim()
+    });
+    setDeliveryAddressForm(prev => ({ ...prev, addressLine: '', isDefault: false }));
   };
 
   const handleStartEditing = (c: CustomerPerformance) => {
@@ -499,6 +552,44 @@ export default function CustomerManagementView() {
 
   return (
     <div className="space-y-6" id="customer-management-view">
+      {addressManagerCustomer && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-[#111114] border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-white uppercase tracking-wider">Delivery Addresses</h3>
+                <p className="text-[10px] text-slate-500 mt-1">{addressManagerCustomer.name} · {addressManagerCustomer.customerId}</p>
+              </div>
+              <button type="button" onClick={() => setAddressManagerCustomer(null)} className="p-1.5 text-slate-400 hover:text-white" title="Close address manager"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="space-y-2">
+              {customerDeliveryAddresses.filter(address => address.mobileNumber === addressManagerCustomer.mobileNumber || address.customerId === (addressManagerCustomer.customerId || addressManagerCustomer.id)).map(address => (
+                <div key={address.id} className="flex items-start justify-between gap-3 p-3 bg-[#141418] border border-slate-800 rounded-xl">
+                  <div className="text-xs text-slate-300">
+                    <div className="font-bold text-white">{address.name} {address.isDefault && <span className="text-emerald-400 text-[9px] uppercase ml-2">Default</span>}</div>
+                    <div className="mt-1">{address.addressLine}, {address.district}, {address.state} - {address.pincode}</div>
+                    <div className="text-slate-500 mt-1">{address.mobileNumber}</div>
+                  </div>
+                  <div className="flex gap-2 shrink-0">
+                    {!address.isDefault && <button type="button" onClick={() => updateCustomerDeliveryAddress(address.id, { isDefault: true })} className="text-[10px] text-indigo-400 hover:text-indigo-300">Make default</button>}
+                    <button type="button" onClick={() => deleteCustomerDeliveryAddress(address.id)} className="text-[10px] text-rose-400 hover:text-rose-300">Delete</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <form onSubmit={handleAddDeliveryAddress} className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-slate-800 pt-4">
+              <input value={deliveryAddressForm.name} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, name: e.target.value }))} placeholder="Recipient name" className="p-2.5 bg-[#141418] border border-slate-800 rounded-xl text-xs text-slate-200" />
+              <input value={deliveryAddressForm.mobileNumber} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, mobileNumber: e.target.value }))} placeholder="Mobile number" className="p-2.5 bg-[#141418] border border-slate-800 rounded-xl text-xs text-slate-200" />
+              <input value={deliveryAddressForm.addressLine} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, addressLine: e.target.value }))} placeholder="Full delivery address" required className="sm:col-span-2 p-2.5 bg-[#141418] border border-slate-800 rounded-xl text-xs text-slate-200" />
+              <input value={deliveryAddressForm.district} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, district: e.target.value }))} placeholder="District / City" className="p-2.5 bg-[#141418] border border-slate-800 rounded-xl text-xs text-slate-200" />
+              <input value={deliveryAddressForm.state} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, state: e.target.value }))} placeholder="State" className="p-2.5 bg-[#141418] border border-slate-800 rounded-xl text-xs text-slate-200" />
+              <input value={deliveryAddressForm.pincode} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, pincode: e.target.value.replace(/\D/g, '') }))} placeholder="PIN code" maxLength={6} className="p-2.5 bg-[#141418] border border-slate-800 rounded-xl text-xs text-slate-200" />
+              <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={deliveryAddressForm.isDefault} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, isDefault: e.target.checked }))} /> Set as default address</label>
+              <button type="submit" className="sm:col-span-2 justify-self-end px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold">Add Delivery Address</button>
+            </form>
+          </div>
+        </div>
+      )}
       {/* Custom Confirmation Modal for Deleting Customers */}
       {customerToDelete && (
         <div className="fixed inset-0 bg-black/85 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
@@ -631,6 +722,11 @@ export default function CustomerManagementView() {
             <h3 className="text-xs font-bold text-white uppercase tracking-wider">Onboard New Customer Account Profile</h3>
           </div>
 
+          <div className="flex gap-1 border-b border-slate-800 pb-2">
+            <button type="button" onClick={() => setOnboardingTab('profile')} className={`px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase ${onboardingTab === 'profile' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}>Profile</button>
+            <button type="button" onClick={() => setOnboardingTab('addresses')} className={`px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase ${onboardingTab === 'addresses' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}>Delivery Addresses</button>
+          </div>
+
           {validationError && (
             <div className="p-3 bg-rose-950/30 border border-rose-900 h-auto rounded-lg flex items-start gap-2.5 text-xs text-rose-400" id="validation-alert">
               <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
@@ -638,7 +734,7 @@ export default function CustomerManagementView() {
             </div>
           )}
 
-          <form onSubmit={handleAddNewCustomer} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+          {onboardingTab === 'profile' && <form onSubmit={handleAddNewCustomer} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
             {/* Required unique-safe field: Name */}
             <div>
               <label className="block text-[10px] font-bold text-slate-500 mb-1.5 uppercase tracking-wider">
@@ -918,7 +1014,14 @@ export default function CustomerManagementView() {
                 Onboard Customer
               </button>
             </div>
-          </form>
+          </form>}
+          {onboardingTab === 'addresses' && (
+            <div className="p-4 border border-slate-800 rounded-xl bg-[#141418] text-xs text-slate-300 space-y-2">
+              <p className="font-bold text-white">The profile address becomes the default delivery address when the customer is onboarded.</p>
+              <p>After registration, use the address-book action in the customer ledger to add multiple delivery addresses and change the default.</p>
+              <button type="button" onClick={() => setOnboardingTab('profile')} className="mt-2 px-3 py-2 bg-slate-800 hover:bg-slate-700 rounded-lg text-[10px] font-bold uppercase">Return to Profile</button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1066,6 +1169,7 @@ export default function CustomerManagementView() {
                           <div>
                             <span className="font-extrabold text-white block text-sm">{c.name}</span>
                             <div className="flex flex-col gap-1 mt-1">
+                              <span className="text-[9px] text-indigo-300 font-mono tracking-wider">{c.customerId || c.id}</span>
                               <span className="text-[10px] text-slate-400 font-medium uppercase tracking-wider">{c.company}</span>
                               {c.partnerName && (
                                 <span className="bg-teal-950/40 text-teal-400 border border-teal-900/40 px-2 py-0.5 mt-1 rounded text-[9px] font-bold w-max flex items-center gap-1.5 flex-wrap">
@@ -1364,6 +1468,16 @@ export default function CustomerManagementView() {
                           </div>
                         ) : (
                           <div className="flex gap-2 justify-end items-center">
+                            {hasAccess('Customer Directory', 'edit') && (
+                              <button
+                                onClick={() => openAddressManager(c)}
+                                className="p-1.5 border border-slate-800 bg-[#141418] text-emerald-400 hover:text-emerald-300 rounded-lg hover:border-slate-700 transition cursor-pointer"
+                                title="Manage Delivery Addresses"
+                                id={`addresses-customer-${c.id}`}
+                              >
+                                <MapPin className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             {hasAccess('Customer Directory', 'edit') && (
                               <button
                                 onClick={() => handleStartEditing(c)}

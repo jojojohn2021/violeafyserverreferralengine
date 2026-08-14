@@ -17,7 +17,7 @@ export default function ConnectedDbDetailsModal({ isOpen, onClose }: Props) {
   }>({
     connected: true,
     databaseName: db.app.options.projectId || 'violeafydb',
-    collections: ['users', 'products', 'sales_orders', 'customers', 'leads', 'tasks', 'calendar_events', 'campaigns', 'referrals', 'whatsapp_messages', 'settings', 'permissions'],
+    collections: ['customers', 'referrals', 'sales_orders', 'products', 'commission_transactions', 'commission_rules', 'performance_levels', 'users', 'leads', 'tasks', 'calendar_events', 'campaigns', 'whatsapp_messages', 'settings', 'permissions'],
     error: null
   });
   const [loading, setLoading] = useState(false);
@@ -25,8 +25,8 @@ export default function ConnectedDbDetailsModal({ isOpen, onClose }: Props) {
   const verifyFirestore = async () => {
     setLoading(true);
     try {
-      // Test direct Cloud Firestore operation
-      const snap = await getDocs(query(collection(db, 'users'), limit(1)));
+      // Test direct Cloud Firestore operation on CUSTOMERS authoritative collection
+      const snap = await getDocs(query(collection(db, 'customers'), limit(1)));
       setDbStatus(prev => ({
         ...prev,
         connected: true,

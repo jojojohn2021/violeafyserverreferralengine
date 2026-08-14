@@ -1698,12 +1698,12 @@ export default function ShoppingPlatformView() {
                       </div>
                       <button 
                         onClick={() => {
-                          alert('Payout disbursed instantly to verified UPI Node account!');
-                          addCustomAuditLog('WALLET_PAYOUT', 'Requested payout disburse from partner commissions: ₹4250.00');
+                          alert('Disbursement request submitted!');
+                          addCustomAuditLog('WALLET_DISBURSE', 'Requested wallet disburse: ₹4250.00');
                         }}
                         className="px-5 py-2.5 bg-white text-[#22C55E] rounded-2xl text-xs font-bold uppercase tracking-wider hover:bg-slate-50 active:scale-95 transition shrink-0"
                       >
-                        Disburse Payout
+                        Request Disburse
                       </button>
                     </div>
 

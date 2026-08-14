@@ -1,15 +1,14 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { 
-  UserRole, User, Permission, RolePermissions, Lead, Task, 
+  UserRole, User, Permission, RolePermissions, Task, 
   CalendarEvent, ProductPerformance, CustomerPerformance, MarketingCampaign, 
   WhatsAppTemplate, WhatsAppSequenceStep, WhatsAppMessage, SystemAuditLog, Referral,
-  SalesOrder, SalesProduct, PartnerPayout, BrandConfig, ReferralChain, ChainHistory,
-  CommissionTransaction, ProductLevelCommission, PerformanceLevelMaster, PartnerPerformance,
-  Wallet, WalletLedger, PayoutNotification,
+  SalesOrder, SalesProduct, BrandConfig, ReferralChain, ChainHistory,
   Influencer, InfluencerCampaign, InfluencerCollaboration, InfluencerDispatch, 
   InfluencerPayment, InfluencerContent,
-  ShoppingCartItem, WishlistItem, ProductReview, CustomerAddress, Coupon, 
-  OrderDeliveryTracking, OrderReturnRequest, OrderRefund, PaymentTransaction, PaymentGatewaySetting, DeliveryCharge
+  ShoppingCartItem, WishlistItem, ProductReview, CustomerAddress, CustomerDeliveryAddress, Coupon, 
+  OrderDeliveryTracking, OrderReturnRequest, OrderRefund, PaymentTransaction, PaymentGatewaySetting, DeliveryCharge,
+  PartnerLevel, CommissionRule, CommissionTransaction
 } from './types';
 import { db, auth, initError } from './firebase';
 import { 
@@ -27,7 +26,6 @@ import {
   productRepository,
   orderRepository,
   customerRepository,
-  leadRepository,
   taskRepository,
   eventRepository,
   campaignRepository,
@@ -35,7 +33,6 @@ import {
   whatsAppMessageRepository,
   whatsAppSequenceRepository,
   whatsAppTemplateRepository,
-  payoutRepository,
   auditLogRepository,
   influencerRepository,
   influencerCampaignRepository,
@@ -44,7 +41,12 @@ import {
   influencerPaymentRepository,
   influencerContentRepository,
   brandConfigRepository,
-  rolePermissionsRepository
+  rolePermissionsRepository,
+  paymentGatewaySettingRepository,
+  customerDeliveryAddressRepository,
+  partnerLevelRepository,
+  commissionRuleRepository,
+  commissionTransactionRepository
 } from './repositories/repositories';
 
 export interface CRMContextType {
@@ -65,10 +67,6 @@ export interface CRMContextType {
   updateUser: (id: string, updates: Partial<User>) => Promise<boolean>;
   deleteUser: (id: string) => Promise<boolean>;
 
-  leads: Lead[];
-  addLead: (lead: Omit<Lead, 'id' | 'createdAt'>) => Promise<void>;
-  updateLead: (id: string, updates: Partial<Lead>) => Promise<void>;
-  deleteLead: (id: string) => Promise<void>;
   syncCustomersToWhatsAppContacts: () => { successCount: number; skippedCount: number; permissionDenied?: boolean };
   
   tasks: Task[];
@@ -91,15 +89,15 @@ export interface CRMContextType {
   addCustomer: (customer: Omit<CustomerPerformance, 'id'>, bypassPermissions?: boolean) => Promise<CustomerPerformance | undefined>;
   deleteCustomer: (id: string) => Promise<void>;
 
+  customerDeliveryAddresses: CustomerDeliveryAddress[];
+  addCustomerDeliveryAddress: (address: Omit<CustomerDeliveryAddress, 'id'>) => Promise<CustomerDeliveryAddress | undefined>;
+  updateCustomerDeliveryAddress: (id: string, updates: Partial<CustomerDeliveryAddress>) => Promise<void>;
+  deleteCustomerDeliveryAddress: (id: string) => Promise<void>;
+
   referrals: Referral[];
   addReferral: (referral: Omit<Referral, 'id' | 'createdAt' | 'status'>, bypassPermissions?: boolean) => Promise<void>;
   updateReferral: (id: string, updates: Partial<Referral>, bypassPermissions?: boolean) => Promise<void>;
   deleteReferral: (id: string) => Promise<void>;
-  
-  payouts: PartnerPayout[];
-  addPayout: (payout: Omit<PartnerPayout, 'id' | 'payoutDate'>) => Promise<void>;
-  updatePayout: (id: string, updates: Partial<PartnerPayout>) => Promise<void>;
-  clearAllPayouts: () => Promise<void>;
   
   campaigns: MarketingCampaign[];
   addCampaign: (campaign: Omit<MarketingCampaign, 'id'>) => Promise<void>;
@@ -107,8 +105,7 @@ export interface CRMContextType {
   deleteCampaign: (id: string) => Promise<void>;
   
   whatsAppMessages: WhatsAppMessage[];
-  sendWhatsAppMessage: (phone: string, content: string, leadId?: string, templateName?: string) => Promise<void>;
-  deleteLeadWhatsAppMessages: (leadId: string) => Promise<void>;
+  sendWhatsAppMessage: (phone: string, content: string, templateName?: string) => Promise<void>;
   deleteAllWhatsAppMessages: () => Promise<void>;
   whatsAppSequence: WhatsAppSequenceStep[];
   updateSequenceStep: (id: string, updates: Partial<WhatsAppSequenceStep>) => Promise<void>;
@@ -136,27 +133,6 @@ export interface CRMContextType {
   addReferralChain: (chain: ReferralChain) => void;
   chainHistories: ChainHistory[];
   addChainHistory: (history: ChainHistory) => void;
-  commissionTransactions: CommissionTransaction[];
-  addCommissionTransaction: (tx: CommissionTransaction) => void;
-  
-  productLevelCommissions: ProductLevelCommission[];
-  updateProductLevelCommission: (productId: string, partnerId: string, levels: Omit<ProductLevelCommission, 'id' | 'productId' | 'partnerId'>) => void;
-  deleteProductLevelCommission: (productId: string, partnerId: string) => void;
-
-  wallets: Wallet[];
-  walletLedgers: WalletLedger[];
-  payoutNotifications: PayoutNotification[];
-  addPayoutNotification: (notif: Omit<PayoutNotification, 'id' | 'timestamp' | 'isRead'>) => void;
-  markPayoutNotificationAsRead: (id: string) => void;
-  clearPayoutNotifications: (partnerId: string) => void;
-
-  performanceLevels: PerformanceLevelMaster[];
-  updatePerformanceLevel: (id: string, updates: Partial<PerformanceLevelMaster>) => void;
-  addPerformanceLevel: (level: Omit<PerformanceLevelMaster, 'id'>) => void;
-  deletePerformanceLevel: (id: string) => void;
-  partnerPerformances: PartnerPerformance[];
-  updatePartnerPerformance: (id: string, updates: Partial<PartnerPerformance>) => void;
-  recalculatePartnerPerformances: () => void;
 
   influencers: Influencer[];
   addInfluencer: (item: Omit<Influencer, 'id'>) => Promise<void>;
@@ -192,8 +168,6 @@ export interface CRMContextType {
   lastSyncedAt: string;
   brandConfig: BrandConfig;
   updateBrandConfig: (updates: Partial<BrandConfig>) => Promise<void>;
-  defaultFallbackRates: number[];
-  updateDefaultFallbackRates: (rates: number[]) => void;
   recalculateAllMasterRecords: () => Promise<void>;
 
   customCategories: string[];
@@ -251,6 +225,22 @@ export interface CRMContextType {
   updateDeliveryCharge: (id: string, updates: Partial<DeliveryCharge>) => void;
   deleteDeliveryCharge: (id: string) => void;
 
+  // Referral & Rolling 5-Level Commission State & Actions
+  partnerLevels: PartnerLevel[];
+  addPartnerLevel: (level: Omit<PartnerLevel, 'id' | 'created_at' | 'updated_at'>) => Promise<void>;
+  updatePartnerLevel: (id: string, updates: Partial<PartnerLevel>) => Promise<void>;
+  deletePartnerLevel: (id: string) => Promise<void>;
+
+  commissionRules: CommissionRule[];
+  addCommissionRule: (rule: Omit<CommissionRule, 'id' | 'created_at' | 'updated_at'>) => Promise<void>;
+  updateCommissionRule: (id: string, updates: Partial<CommissionRule>) => Promise<void>;
+  deleteCommissionRule: (id: string) => Promise<void>;
+
+  commissionTransactions: CommissionTransaction[];
+  processOrderCommissions: (orderId: string) => Promise<{ success: boolean; count: number; transactions: any[]; error?: string }>;
+  refundOrderCommissions: (orderId: string, reason?: string) => Promise<{ success: boolean; reversedCount: number }>;
+  updateCommissionTransactionStatus: (id: string, status: CommissionTransaction['status']) => Promise<void>;
+
   // Single Source of Truth & Error UI State
   firestoreError: FirestoreErrorState | null;
   dismissFirestoreError: () => void;
@@ -261,7 +251,6 @@ export interface CRMContextType {
 const DEFAULT_ROLE_PERMISSIONS: RolePermissions = {
   Admin: [
     { module: 'Dashboard', read: true, create: true, edit: true, delete: true },
-    { module: 'Leads', read: true, create: true, edit: true, delete: true },
     { module: 'Tasks & Calendar', read: true, create: true, edit: true, delete: true },
     { module: 'Products & Clients', read: true, create: true, edit: true, delete: true },
     { module: 'Customer Directory', read: true, create: true, edit: true, delete: true },
@@ -273,7 +262,6 @@ const DEFAULT_ROLE_PERMISSIONS: RolePermissions = {
   ],
   Sales: [
     { module: 'Dashboard', read: true, create: false, edit: false, delete: false },
-    { module: 'Leads', read: true, create: true, edit: true, delete: false },
     { module: 'Tasks & Calendar', read: true, create: true, edit: true, delete: true },
     { module: 'Products & Clients', read: true, create: false, edit: false, delete: false },
     { module: 'Customer Directory', read: true, create: true, edit: true, delete: false },
@@ -285,7 +273,6 @@ const DEFAULT_ROLE_PERMISSIONS: RolePermissions = {
   ],
   Marketing: [
     { module: 'Dashboard', read: true, create: false, edit: false, delete: false },
-    { module: 'Leads', read: true, create: true, edit: true, delete: false },
     { module: 'Tasks & Calendar', read: true, create: true, edit: true, delete: true },
     { module: 'Products & Clients', read: true, create: false, edit: false, delete: false },
     { module: 'Customer Directory', read: true, create: false, edit: false, delete: false },
@@ -297,7 +284,6 @@ const DEFAULT_ROLE_PERMISSIONS: RolePermissions = {
   ],
   Support: [
     { module: 'Dashboard', read: true, create: false, edit: false, delete: false },
-    { module: 'Leads', read: true, create: false, edit: true, delete: false },
     { module: 'Tasks & Calendar', read: true, create: true, edit: true, delete: true },
     { module: 'Products & Clients', read: true, create: false, edit: false, delete: false },
     { module: 'Customer Directory', read: true, create: false, edit: true, delete: false },
@@ -309,7 +295,6 @@ const DEFAULT_ROLE_PERMISSIONS: RolePermissions = {
   ],
   'Referral Team': [
     { module: 'Dashboard', read: true, create: false, edit: false, delete: false },
-    { module: 'Leads', read: true, create: true, edit: false, delete: false },
     { module: 'Tasks & Calendar', read: false, create: false, edit: false, delete: false },
     { module: 'Products & Clients', read: true, create: false, edit: false, delete: false },
     { module: 'Customer Directory', read: true, create: false, edit: false, delete: false },
@@ -364,13 +349,11 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [permissions, setPermissions] = useState<RolePermissions>(DEFAULT_ROLE_PERMISSIONS);
   const [brandConfig, setBrandConfig] = useState<BrandConfig>(DEFAULT_BRAND_CONFIG);
 
-  const [leads, setLeads] = useState<Lead[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
   const [products, setProducts] = useState<ProductPerformance[]>([]);
   const [customers, setCustomers] = useState<CustomerPerformance[]>([]);
   const [referrals, setReferrals] = useState<Referral[]>([]);
-  const [payouts, setPayouts] = useState<PartnerPayout[]>([]);
   const [campaigns, setCampaigns] = useState<MarketingCampaign[]>([]);
   const [whatsAppMessages, setWhatsAppMessages] = useState<WhatsAppMessage[]>([]);
   const [whatsAppSequence, setWhatsAppSequence] = useState<WhatsAppSequenceStep[]>([]);
@@ -387,13 +370,6 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [referralChains, setReferralChains] = useState<ReferralChain[]>([]);
   const [chainHistories, setChainHistories] = useState<ChainHistory[]>([]);
-  const [commissionTransactions, setCommissionTransactions] = useState<CommissionTransaction[]>([]);
-  const [productLevelCommissions, setProductLevelCommissions] = useState<ProductLevelCommission[]>([]);
-  const [wallets, setWallets] = useState<Wallet[]>([]);
-  const [walletLedgers, setWalletLedgers] = useState<WalletLedger[]>([]);
-  const [payoutNotifications, setPayoutNotifications] = useState<PayoutNotification[]>([]);
-  const [performanceLevels, setPerformanceLevels] = useState<PerformanceLevelMaster[]>([]);
-  const [partnerPerformances, setPartnerPerformances] = useState<PartnerPerformance[]>([]);
 
   const [customCategories, setCustomCategories] = useState<string[]>([]);
   const [customBrands, setCustomBrands] = useState<{name: string, owner: string}[]>([]);
@@ -403,6 +379,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [wishlist, setWishlist] = useState<WishlistItem[]>([]);
   const [productReviews, setProductReviews] = useState<ProductReview[]>([]);
   const [customerAddresses, setCustomerAddresses] = useState<CustomerAddress[]>([]);
+  const [customerDeliveryAddresses, setCustomerDeliveryAddresses] = useState<CustomerDeliveryAddress[]>([]);
   const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [orderDeliveryTracking, setOrderDeliveryTracking] = useState<OrderDeliveryTracking[]>([]);
   const [orderReturnRequests, setOrderReturnRequests] = useState<OrderReturnRequest[]>([]);
@@ -410,6 +387,9 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [paymentTransactions, setPaymentTransactions] = useState<PaymentTransaction[]>([]);
   const [paymentGatewaySettings, setPaymentGatewaySettings] = useState<PaymentGatewaySetting[]>([]);
   const [deliveryCharges, setDeliveryCharges] = useState<DeliveryCharge[]>([]);
+  const [partnerLevels, setPartnerLevels] = useState<PartnerLevel[]>([]);
+  const [commissionRules, setCommissionRules] = useState<CommissionRule[]>([]);
+  const [commissionTransactions, setCommissionTransactions] = useState<CommissionTransaction[]>([]);
   const [defaultFallbackRates, setDefaultFallbackRates] = useState<number[]>([10, 5, 3]);
 
   const [syncingIndicator, setSyncingIndicator] = useState<boolean>(false);
@@ -442,7 +422,6 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Read directly from Cloud Firestore collections via Repository Layer
       const [
         fetchedUsers,
-        fetchedLeads,
         fetchedProducts,
         fetchedOrders,
         fetchedCustomers,
@@ -451,13 +430,15 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fetchedCampaigns,
         fetchedReferrals,
         fetchedMessages,
-        fetchedPayouts,
         fetchedAuditLogs,
         fetchedInfluencers,
-        fetchedInfluencerCampaigns
+        fetchedInfluencerCampaigns,
+        fetchedCustomerDeliveryAddresses,
+        fetchedPartnerLevels,
+        fetchedCommissionRules,
+        fetchedCommissionTransactions
       ] = await Promise.all([
         userRepository.getAll(),
-        leadRepository.getAll(),
         productRepository.getAll(),
         orderRepository.getAll(),
         customerRepository.getAll(),
@@ -466,26 +447,73 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         campaignRepository.getAll(),
         referralRepository.getAll(),
         whatsAppMessageRepository.getAll(),
-        payoutRepository.getAll(),
         auditLogRepository.getAll(),
         influencerRepository.getAll(),
-        influencerCampaignRepository.getAll()
+        influencerCampaignRepository.getAll(),
+        customerDeliveryAddressRepository.getAll(),
+        partnerLevelRepository.getAll(),
+        commissionRuleRepository.getAll(),
+        commissionTransactionRepository.getAll()
       ]);
 
       setRegisteredUsers(fetchedUsers);
-      setLeads(fetchedLeads);
       setProducts(fetchedProducts);
       setSalesOrders(fetchedOrders);
       setCustomers(fetchedCustomers);
       setTasks(fetchedTasks);
       setCalendarEvents(fetchedEvents);
       setCampaigns(fetchedCampaigns);
-      setReferrals(fetchedReferrals);
+
+      // Derive referral partners strictly from CUSTOMERS table, excluding administrative users
+      const adminUserIds = new Set(fetchedUsers.map(u => String(u.id)));
+      const adminUserEmails = new Set(fetchedUsers.map(u => String(u.email || '').toLowerCase()).filter(Boolean));
+      const adminUserMobiles = new Set(fetchedUsers.map(u => String(u.mobileNumber || '').replace(/\D/g, '')).filter(Boolean));
+
+      const customerPartners: Referral[] = fetchedCustomers.map(c => {
+        const legacy = fetchedReferrals.find(r => r.id === c.id || r.referralId === c.referralCode || r.referralId === c.customerId || (r.mobileNumber && c.mobileNumber && r.mobileNumber.replace(/\D/g, '') === c.mobileNumber.replace(/\D/g, '')));
+        return {
+          id: c.id,
+          referralId: c.referralCode || c.customerId || `REF-${c.id}`,
+          name: c.name || 'Unnamed Customer',
+          mobileNumber: c.mobileNumber || '',
+          email: c.email || '',
+          address: c.address || '',
+          bankAccountName: legacy?.bankAccountName || '',
+          bankAccountNumber: legacy?.bankAccountNumber || '',
+          bankName: legacy?.bankName || '',
+          branch: legacy?.branch || '',
+          ifscCode: legacy?.ifscCode || legacy?.ifsCode || '',
+          upiId: legacy?.upiId || '',
+          createdAt: c.lastOrderDate || legacy?.createdAt || new Date().toISOString(),
+          status: (c.status as any) || legacy?.status || 'Active',
+          referredById: c.referredById || legacy?.referredById || legacy?.parentId,
+          parentId: c.referredById || legacy?.parentId,
+          partnerLevelId: c.partnerLevelId || legacy?.partnerLevelId,
+          partnerLevelName: c.partnerLevelName || legacy?.partnerLevelName,
+          totalSales: c.totalSales || legacy?.totalSales || c.totalSpent || 0,
+          commissionEarned: c.commissionEarned || legacy?.commissionEarned || 0,
+          commissionPayable: c.commissionPayable || legacy?.commissionPayable || 0,
+          commissionPaid: c.commissionPaid || legacy?.commissionPaid || 0,
+        };
+      });
+
+      const extraLegacy = fetchedReferrals.filter(r => {
+        if (fetchedCustomers.some(c => c.id === r.id)) return false;
+        if (adminUserIds.has(String(r.id)) || adminUserIds.has(String(r.userId))) return false;
+        if (r.email && adminUserEmails.has(String(r.email).toLowerCase())) return false;
+        if (r.mobileNumber && adminUserMobiles.has(String(r.mobileNumber).replace(/\D/g, ''))) return false;
+        return true;
+      });
+
+      setReferrals([...customerPartners, ...extraLegacy]);
       setWhatsAppMessages(fetchedMessages);
-      setPayouts(fetchedPayouts);
       setAuditLogs(fetchedAuditLogs);
       setInfluencers(fetchedInfluencers);
       setInfluencerCampaigns(fetchedInfluencerCampaigns);
+      setCustomerDeliveryAddresses(fetchedCustomerDeliveryAddresses);
+      setPartnerLevels(fetchedPartnerLevels);
+      setCommissionRules(fetchedCommissionRules);
+      setCommissionTransactions(fetchedCommissionTransactions);
 
       // Attempt to load settings
       try {
@@ -495,6 +523,15 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       } catch (e) {
         // Brand config document optional initialization
+      }
+
+      try {
+        const fetchedGatewaySettings = await paymentGatewaySettingRepository.getAll();
+        if (fetchedGatewaySettings.length > 0) {
+          setPaymentGatewaySettings(fetchedGatewaySettings);
+        }
+      } catch (e) {
+        // Payment gateway settings optional initialization
       }
 
       setLastSyncedAt(new Date().toISOString());
@@ -696,52 +733,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  // Leads CRUD
-  const addLead = useCallback(async (leadData: Omit<Lead, 'id' | 'createdAt'>) => {
-    try {
-      const newLeadData = { ...leadData, createdAt: new Date().toISOString() };
-      const created = await leadRepository.create(newLeadData);
-      setLeads(prev => [created, ...prev]);
-    } catch (err: any) {
-      setFirestoreError({
-        hasError: true,
-        message: err.message,
-        collectionName: 'leads',
-        operationType: 'create',
-        timestamp: new Date().toISOString()
-      });
-    }
-  }, []);
 
-  const updateLead = useCallback(async (id: string, updates: Partial<Lead>) => {
-    try {
-      await leadRepository.update(id, updates);
-      setLeads(prev => prev.map(l => l.id === id ? { ...l, ...updates } : l));
-    } catch (err: any) {
-      setFirestoreError({
-        hasError: true,
-        message: err.message,
-        collectionName: 'leads',
-        operationType: 'update',
-        timestamp: new Date().toISOString()
-      });
-    }
-  }, []);
-
-  const deleteLead = useCallback(async (id: string) => {
-    try {
-      await leadRepository.delete(id);
-      setLeads(prev => prev.filter(l => l.id !== id));
-    } catch (err: any) {
-      setFirestoreError({
-        hasError: true,
-        message: err.message,
-        collectionName: 'leads',
-        operationType: 'delete',
-        timestamp: new Date().toISOString()
-      });
-    }
-  }, []);
 
   const syncCustomersToWhatsAppContacts = useCallback(() => {
     return { successCount: customers.length, skippedCount: 0 };
@@ -889,7 +881,24 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Customers CRUD
   const addCustomer = useCallback(async (custData: Omit<CustomerPerformance, 'id'>) => {
     try {
-      const created = await customerRepository.create(custData);
+      if (custData.mobileNumber) {
+        const normTarget = custData.mobileNumber.replace(/\D/g, '');
+        if (normTarget) {
+          const duplicate = customers.find(c => c.mobileNumber && c.mobileNumber.replace(/\D/g, '') === normTarget);
+          if (duplicate) {
+            throw new Error(`Duplicate customer mobile number "${custData.mobileNumber}" is not allowed.`);
+          }
+        }
+      }
+      const countryCode = custData.countrymobilecode || '+91';
+      const cleanMobile = custData.mobileNumber ? custData.mobileNumber.replace(/\D/g, '') : '';
+      const fullMobile = custData.mobilenumberwithcountrycode || (cleanMobile ? (cleanMobile.startsWith('+') ? cleanMobile : `${countryCode}${cleanMobile}`) : '');
+      const payload: Omit<CustomerPerformance, 'id'> = {
+        ...custData,
+        countrymobilecode: countryCode,
+        mobilenumberwithcountrycode: fullMobile
+      };
+      const created = await customerRepository.create(payload);
       setCustomers(prev => [...prev, created]);
       return created;
     } catch (err: any) {
@@ -902,10 +911,19 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       return undefined;
     }
-  }, []);
+  }, [customers]);
 
   const updateCustomer = useCallback(async (id: string, updates: Partial<CustomerPerformance>) => {
     try {
+      if (updates.mobileNumber) {
+        const normTarget = updates.mobileNumber.replace(/\D/g, '');
+        if (normTarget) {
+          const duplicate = customers.find(c => c.id !== id && c.mobileNumber && c.mobileNumber.replace(/\D/g, '') === normTarget);
+          if (duplicate) {
+            throw new Error(`Duplicate customer mobile number "${updates.mobileNumber}" is not allowed.`);
+          }
+        }
+      }
       await customerRepository.update(id, updates);
       setCustomers(prev => prev.map(c => c.id === id ? { ...c, ...updates } : c));
     } catch (err: any) {
@@ -917,7 +935,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         timestamp: new Date().toISOString()
       });
     }
-  }, []);
+  }, [customers]);
 
   const deleteCustomer = useCallback(async (id: string) => {
     try {
@@ -928,6 +946,70 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         hasError: true,
         message: err.message,
         collectionName: 'customers',
+        operationType: 'delete',
+        timestamp: new Date().toISOString()
+      });
+    }
+  }, []);
+
+  const addCustomerDeliveryAddress = useCallback(async (address: Omit<CustomerDeliveryAddress, 'id'>) => {
+    try {
+      const created = await customerDeliveryAddressRepository.create(address);
+      if (created.isDefault) {
+        const existingDefaults = customerDeliveryAddresses.filter(item => item.customerId === address.customerId && item.isDefault);
+        await Promise.all(existingDefaults.map(item => customerDeliveryAddressRepository.update(item.id, { isDefault: false })));
+      }
+      setCustomerDeliveryAddresses(prev => [
+        ...prev
+          .map(item => item.customerId === address.customerId && created.isDefault ? { ...item, isDefault: false } : item),
+        created
+      ]);
+      return created;
+    } catch (err: any) {
+      setFirestoreError({
+        hasError: true,
+        message: err.message,
+        collectionName: 'customer_delivery_addresses',
+        operationType: 'create',
+        timestamp: new Date().toISOString()
+      });
+      return undefined;
+    }
+  }, [customerDeliveryAddresses]);
+
+  const updateCustomerDeliveryAddress = useCallback(async (id: string, updates: Partial<CustomerDeliveryAddress>) => {
+    try {
+      const current = customerDeliveryAddresses.find(item => item.id === id);
+      await customerDeliveryAddressRepository.update(id, updates);
+      if (updates.isDefault && current) {
+        const existingDefaults = customerDeliveryAddresses.filter(item => item.customerId === current.customerId && item.id !== id && item.isDefault);
+        await Promise.all(existingDefaults.map(item => customerDeliveryAddressRepository.update(item.id, { isDefault: false })));
+      }
+      setCustomerDeliveryAddresses(prev => prev.map(item => {
+        if (item.id === id) return { ...item, ...updates };
+        if (updates.isDefault && current && item.customerId === current.customerId) return { ...item, isDefault: false };
+        return item;
+      }));
+    } catch (err: any) {
+      setFirestoreError({
+        hasError: true,
+        message: err.message,
+        collectionName: 'customer_delivery_addresses',
+        operationType: 'update',
+        timestamp: new Date().toISOString()
+      });
+    }
+  }, [customerDeliveryAddresses]);
+
+  const deleteCustomerDeliveryAddress = useCallback(async (id: string) => {
+    try {
+      await customerDeliveryAddressRepository.delete(id);
+      setCustomerDeliveryAddresses(prev => prev.filter(item => item.id !== id));
+    } catch (err: any) {
+      setFirestoreError({
+        hasError: true,
+        message: err.message,
+        collectionName: 'customer_delivery_addresses',
         operationType: 'delete',
         timestamp: new Date().toISOString()
       });
@@ -981,52 +1063,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  // Payouts CRUD
-  const addPayout = useCallback(async (payoutData: Omit<PartnerPayout, 'id' | 'payoutDate'>) => {
-    try {
-      const fullData = { ...payoutData, payoutDate: new Date().toISOString() };
-      const created = await payoutRepository.create(fullData);
-      setPayouts(prev => [...prev, created]);
-    } catch (err: any) {
-      setFirestoreError({
-        hasError: true,
-        message: err.message,
-        collectionName: 'payouts',
-        operationType: 'create',
-        timestamp: new Date().toISOString()
-      });
-    }
-  }, []);
 
-  const updatePayout = useCallback(async (id: string, updates: Partial<PartnerPayout>) => {
-    try {
-      await payoutRepository.update(id, updates);
-      setPayouts(prev => prev.map(p => p.id === id ? { ...p, ...updates } : p));
-    } catch (err: any) {
-      setFirestoreError({
-        hasError: true,
-        message: err.message,
-        collectionName: 'payouts',
-        operationType: 'update',
-        timestamp: new Date().toISOString()
-      });
-    }
-  }, []);
 
-  const clearAllPayouts = useCallback(async () => {
-    try {
-      await Promise.all(payouts.map(p => payoutRepository.delete(p.id)));
-      setPayouts([]);
-    } catch (err: any) {
-      setFirestoreError({
-        hasError: true,
-        message: err.message,
-        collectionName: 'payouts',
-        operationType: 'delete',
-        timestamp: new Date().toISOString()
-      });
-    }
-  }, [payouts]);
 
   // Campaigns CRUD
   const addCampaign = useCallback(async (campData: Omit<MarketingCampaign, 'id'>) => {
@@ -1075,13 +1113,12 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   // WhatsApp Messages & Sequences
-  const sendWhatsAppMessage = useCallback(async (phone: string, content: string, leadId?: string, templateName?: string) => {
+  const sendWhatsAppMessage = useCallback(async (phone: string, content: string, templateName?: string) => {
     try {
       const msg: Omit<WhatsAppMessage, 'id'> = {
         phone,
         direction: 'Outgoing' as const,
         content,
-        leadId,
         templateName,
         timestamp: new Date().toISOString(),
         status: 'sent'
@@ -1181,16 +1218,12 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const clearAllData = useCallback(async () => {
     try {
       await Promise.all([
-        ...leads.map(l => leadRepository.delete(l.id)),
         ...tasks.map(t => taskRepository.delete(t.id)),
         ...salesOrders.map(o => orderRepository.delete(o.id)),
-        ...payouts.map(p => payoutRepository.delete(p.id)),
         ...referrals.map(r => referralRepository.delete(r.id))
       ]);
-      setLeads([]);
       setTasks([]);
       setSalesOrders([]);
-      setPayouts([]);
       setReferrals([]);
     } catch (err: any) {
       setFirestoreError({
@@ -1201,7 +1234,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         timestamp: new Date().toISOString()
       });
     }
-  }, [leads, tasks, salesOrders, payouts, referrals]);
+  }, [tasks, salesOrders, referrals]);
 
   const removeUnlinkedRecords = useCallback(() => {
     return {
@@ -1282,53 +1315,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Referral Chains & Commissions
   const addReferralChain = useCallback((chain: ReferralChain) => setReferralChains(prev => [...prev, chain]), []);
   const addChainHistory = useCallback((history: ChainHistory) => setChainHistories(prev => [...prev, history]), []);
-  const addCommissionTransaction = useCallback((tx: CommissionTransaction) => setCommissionTransactions(prev => [...prev, tx]), []);
 
-  const updateProductLevelCommission = useCallback((productId: string, partnerId: string, levels: Omit<ProductLevelCommission, 'id' | 'productId' | 'partnerId'>) => {
-    setProductLevelCommissions(prev => {
-      const idx = prev.findIndex(p => p.productId === productId && p.partnerId === partnerId);
-      if (idx !== -1) {
-        const copy = [...prev];
-        copy[idx] = { ...copy[idx], ...levels };
-        return copy;
-      }
-      return [...prev, { id: `plc-${Date.now()}`, productId, partnerId, ...levels }];
-    });
-  }, []);
-
-  const deleteProductLevelCommission = useCallback((productId: string, partnerId: string) => {
-    setProductLevelCommissions(prev => prev.filter(p => !(p.productId === productId && p.partnerId === partnerId)));
-  }, []);
-
-  const addPayoutNotification = useCallback((notif: Omit<PayoutNotification, 'id' | 'timestamp' | 'isRead'>) => {
-    setPayoutNotifications(prev => [...prev, { ...notif, id: `notif-${Date.now()}`, timestamp: new Date().toISOString(), isRead: false }]);
-  }, []);
-
-  const markPayoutNotificationAsRead = useCallback((id: string) => {
-    setPayoutNotifications(prev => prev.map(n => n.id === id ? { ...n, isRead: true } : n));
-  }, []);
-
-  const clearPayoutNotifications = useCallback((partnerId: string) => {
-    setPayoutNotifications(prev => prev.filter(n => n.partnerId !== partnerId));
-  }, []);
-
-  const updatePerformanceLevel = useCallback((id: string, updates: Partial<PerformanceLevelMaster>) => {
-    setPerformanceLevels(prev => prev.map(p => p.id === id ? { ...p, ...updates } : p));
-  }, []);
-
-  const addPerformanceLevel = useCallback((level: Omit<PerformanceLevelMaster, 'id'>) => {
-    setPerformanceLevels(prev => [...prev, { ...level, id: `lvl-${Date.now()}` }]);
-  }, []);
-
-  const deletePerformanceLevel = useCallback((id: string) => {
-    setPerformanceLevels(prev => prev.filter(p => p.id !== id));
-  }, []);
-
-  const updatePartnerPerformance = useCallback((id: string, updates: Partial<PartnerPerformance>) => {
-    setPartnerPerformances(prev => prev.map(p => p.id === id ? { ...p, ...updates } : p));
-  }, []);
-
-  const recalculatePartnerPerformances = useCallback(() => {}, []);
 
   // Influencers CRUD
   const addInfluencer = useCallback(async (itemData: Omit<Influencer, 'id'>) => {
@@ -1656,16 +1643,16 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const addCustomerAddress = useCallback((addr: Omit<CustomerAddress, 'id'>) => {
-    setCustomerAddresses(prev => [...prev, { ...addr, id: `addr-${Date.now()}` }]);
-  }, []);
+    addCustomerDeliveryAddress({ ...addr, customerId: addr.userId || addr.mobileNumber });
+  }, [addCustomerDeliveryAddress]);
 
   const updateCustomerAddress = useCallback((id: string, updates: Partial<CustomerAddress>) => {
-    setCustomerAddresses(prev => prev.map(a => a.id === id ? { ...a, ...updates } : a));
-  }, []);
+    updateCustomerDeliveryAddress(id, updates);
+  }, [updateCustomerDeliveryAddress]);
 
   const deleteCustomerAddress = useCallback((id: string) => {
-    setCustomerAddresses(prev => prev.filter(a => a.id !== id));
-  }, []);
+    deleteCustomerDeliveryAddress(id);
+  }, [deleteCustomerDeliveryAddress]);
 
   const applyCoupon = useCallback((code: string, orderValue: number) => {
     const matched = coupons.find(c => c.code.toUpperCase() === code.toUpperCase() && c.isActive);
@@ -1741,15 +1728,136 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { success: true, refund: ref };
   }, []);
 
-  const updatePaymentGatewaySetting = useCallback((id: string, updates: Partial<PaymentGatewaySetting>) => {
-    setPaymentGatewaySettings(prev => prev.map(g => g.id === id ? { ...g, ...updates } : g));
-  }, []);
+  const updatePaymentGatewaySetting = useCallback(async (id: string, updates: Partial<PaymentGatewaySetting>) => {
+    try {
+      const existing = paymentGatewaySettings.find(g => g.id === id);
+      const nowStr = new Date().toISOString();
+      const merged: PaymentGatewaySetting = {
+        id,
+        gateway_name: 'PayU',
+        merchant_key: '',
+        merchant_salt: '',
+        environment: 'Test',
+        success_url: '',
+        failure_url: '',
+        currency: 'INR',
+        status: 'Enabled',
+        created_at: nowStr,
+        ...existing,
+        ...updates,
+        updated_at: nowStr
+      };
+      // Upsert: writes the document even if it doesn't exist yet in Firestore
+      await paymentGatewaySettingRepository.create(merged);
+      setPaymentGatewaySettings(prev => {
+        const exists = prev.some(g => g.id === id);
+        return exists ? prev.map(g => g.id === id ? merged : g) : [...prev, merged];
+      });
+    } catch (err: any) {
+      setFirestoreError({
+        hasError: true,
+        message: err.message,
+        collectionName: 'payment_gateway_settings',
+        operationType: 'update',
+        timestamp: new Date().toISOString()
+      });
+    }
+  }, [paymentGatewaySettings]);
 
   const addDeliveryCharge = useCallback((charge: DeliveryCharge) => setDeliveryCharges(prev => [...prev, charge]), []);
   const updateDeliveryCharge = useCallback((id: string, updates: Partial<DeliveryCharge>) => {
     setDeliveryCharges(prev => prev.map(d => d.id === id ? { ...d, ...updates } : d));
   }, []);
   const deleteDeliveryCharge = useCallback((id: string) => setDeliveryCharges(prev => prev.filter(d => d.id !== id)), []);
+
+  const addPartnerLevel = useCallback(async (item: Omit<PartnerLevel, 'id' | 'created_at' | 'updated_at'>) => {
+    const res = await fetch('/api/admin/partner-levels', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(item)
+    });
+    if (res.ok) {
+      await reloadFirestoreData();
+    }
+  }, [reloadFirestoreData]);
+
+  const updatePartnerLevel = useCallback(async (id: string, updates: Partial<PartnerLevel>) => {
+    const res = await fetch(`/api/admin/partner-levels/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updates)
+    });
+    if (res.ok) {
+      await reloadFirestoreData();
+    }
+  }, [reloadFirestoreData]);
+
+  const deletePartnerLevel = useCallback(async (id: string) => {
+    await partnerLevelRepository.delete(id);
+    await reloadFirestoreData();
+  }, [reloadFirestoreData]);
+
+  const addCommissionRule = useCallback(async (item: Omit<CommissionRule, 'id' | 'created_at' | 'updated_at'>) => {
+    const res = await fetch('/api/admin/commission-rules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(item)
+    });
+    if (res.ok) {
+      await reloadFirestoreData();
+    }
+  }, [reloadFirestoreData]);
+
+  const updateCommissionRule = useCallback(async (id: string, updates: Partial<CommissionRule>) => {
+    const res = await fetch(`/api/admin/commission-rules/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updates)
+    });
+    if (res.ok) {
+      await reloadFirestoreData();
+    }
+  }, [reloadFirestoreData]);
+
+  const deleteCommissionRule = useCallback(async (id: string) => {
+    await commissionRuleRepository.delete(id);
+    await reloadFirestoreData();
+  }, [reloadFirestoreData]);
+
+  const processOrderCommissions = useCallback(async (orderId: string) => {
+    const res = await fetch(`/api/admin/commission-transactions/process-order/${orderId}`, {
+      method: 'POST'
+    });
+    const data = await res.json();
+    if (data.success) {
+      await reloadFirestoreData();
+    }
+    return data;
+  }, [reloadFirestoreData]);
+
+  const refundOrderCommissions = useCallback(async (orderId: string, reason: string = 'Order refunded/cancelled') => {
+    const res = await fetch(`/api/admin/commission-transactions/refund-order/${orderId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason })
+    });
+    const data = await res.json();
+    if (data.success) {
+      await reloadFirestoreData();
+    }
+    return data;
+  }, [reloadFirestoreData]);
+
+  const updateCommissionTransactionStatus = useCallback(async (id: string, status: CommissionTransaction['status']) => {
+    const res = await fetch(`/api/admin/commission-transactions/${id}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status })
+    });
+    if (res.ok) {
+      await reloadFirestoreData();
+    }
+  }, [reloadFirestoreData]);
 
   const value: CRMContextType = {
     currentUser,
@@ -1766,10 +1874,6 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addUser,
     updateUser,
     deleteUser,
-    leads,
-    addLead,
-    updateLead,
-    deleteLead,
     syncCustomersToWhatsAppContacts,
     tasks,
     addTask,
@@ -1787,21 +1891,20 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateCustomer,
     addCustomer,
     deleteCustomer,
+    customerDeliveryAddresses,
+    addCustomerDeliveryAddress,
+    updateCustomerDeliveryAddress,
+    deleteCustomerDeliveryAddress,
     referrals,
     addReferral,
     updateReferral,
     deleteReferral,
-    payouts,
-    addPayout,
-    updatePayout,
-    clearAllPayouts,
     campaigns,
     addCampaign,
     updateCampaign,
     deleteCampaign,
     whatsAppMessages,
     sendWhatsAppMessage,
-    deleteLeadWhatsAppMessages,
     deleteAllWhatsAppMessages,
     whatsAppSequence,
     updateSequenceStep,
@@ -1820,24 +1923,6 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addReferralChain,
     chainHistories,
     addChainHistory,
-    commissionTransactions,
-    addCommissionTransaction,
-    productLevelCommissions,
-    updateProductLevelCommission,
-    deleteProductLevelCommission,
-    wallets,
-    walletLedgers,
-    payoutNotifications,
-    addPayoutNotification,
-    markPayoutNotificationAsRead,
-    clearPayoutNotifications,
-    performanceLevels,
-    updatePerformanceLevel,
-    addPerformanceLevel,
-    deletePerformanceLevel,
-    partnerPerformances,
-    updatePartnerPerformance,
-    recalculatePartnerPerformances,
     influencers,
     addInfluencer,
     updateInfluencer,
@@ -1862,12 +1947,22 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addInfluencerContent,
     updateInfluencerContent,
     deleteInfluencerContent,
+    partnerLevels,
+    addPartnerLevel,
+    updatePartnerLevel,
+    deletePartnerLevel,
+    commissionRules,
+    addCommissionRule,
+    updateCommissionRule,
+    deleteCommissionRule,
+    commissionTransactions,
+    processOrderCommissions,
+    refundOrderCommissions,
+    updateCommissionTransactionStatus,
     syncingIndicator,
     lastSyncedAt,
     brandConfig,
     updateBrandConfig,
-    defaultFallbackRates,
-    updateDefaultFallbackRates,
     recalculateAllMasterRecords,
     customCategories,
     setCustomCategories,
@@ -1884,7 +1979,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     toggleWishlist,
     productReviews,
     addProductReview,
-    customerAddresses,
+    customerAddresses: customerDeliveryAddresses,
     addCustomerAddress,
     updateCustomerAddress,
     deleteCustomerAddress,

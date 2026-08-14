@@ -185,7 +185,7 @@ export class BaseRepository<T extends { id?: string }> {
       }
       const docRef = doc(db, this.collectionName, id);
       const cleanUpdates = this.sanitizeForFirestore(updates);
-      await updateDoc(docRef, cleanUpdates);
+      await setDoc(docRef, cleanUpdates, { merge: true });
     } catch (error: any) {
       if (this.isPermissionError(error)) {
         try {

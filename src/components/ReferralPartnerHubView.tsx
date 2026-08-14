@@ -1,1454 +1,1217 @@
 import React, { useState, useEffect } from 'react';
 import { useCRM } from '../store';
+import { PartnerLevel, CommissionRule, CommissionTransaction, Referral } from '../types';
 import { 
   TrendingUp, Coins, BarChart3, Users, Briefcase, Gift, AlertCircle, 
   ArrowUpRight, Loader2, Sparkles, Calendar, Award, ChevronDown, Check, 
-  Search, Building, CheckCircle2, Target, ShieldCheck, ShieldAlert, ChevronRight
+  Search, Building, CheckCircle2, Target, ShieldCheck, ShieldAlert, ChevronRight,
+  Plus, Edit3, Trash2, RefreshCw, Sliders, Layers, Settings, DollarSign, XCircle, RotateCcw, Eye, Filter
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
 
 export default function ReferralPartnerHubView() {
   const { 
     currentUser, 
     referrals, 
-    salesOrders, 
-    commissionTransactions, 
-    products, 
-    productLevelCommissions, 
-    defaultFallbackRates,
-    performanceLevels,
     customers,
-    payouts,
-    addPayout,
-    wallets,
-    payoutNotifications,
-    addPayoutNotification,
-    markPayoutNotificationAsRead,
-    clearPayoutNotifications
+    updateCustomer,
+    updateReferral,
+    salesOrders, 
+    products, 
+    partnerLevels,
+    addPartnerLevel,
+    updatePartnerLevel,
+    deletePartnerLevel,
+    commissionRules,
+    addCommissionRule,
+    updateCommissionRule,
+    deleteCommissionRule,
+    commissionTransactions,
+    processOrderCommissions,
+    refundOrderCommissions,
+    updateCommissionTransactionStatus
   } = useCRM();
 
-  const isAdminOrSupport = currentUser?.role === 'Admin' || currentUser?.role === 'Support';
-  
+  // Navigation tabs within Referral Partner Hub
+  const [activeTab, setActiveTab] = useState<'overview' | 'referral_tree' | 'partner_levels' | 'commission_rules' | 'commission_txs'>('overview');
+
   const [selectedPartnerId, setSelectedPartnerId] = useState<string>('');
-  const [comboboxOpen, setComboboxOpen] = useState(false);
   const [partnerSearchKeyword, setPartnerSearchKeyword] = useState('');
 
-  // Handle default selection for Admin/Support
+  // Sponsor Link Modal State
+  const [isLinkSponsorModalOpen, setIsLinkSponsorModalOpen] = useState(false);
+  const [targetPartnerToLink, setTargetPartnerToLink] = useState<Referral | null>(null);
+  const [selectedSponsorId, setSelectedSponsorId] = useState<string>('');
+  const [customSponsorInput, setCustomSponsorInput] = useState<string>('');
+
+  // Set default selected partner
   useEffect(() => {
-    if (isAdminOrSupport && referrals.length > 0 && !selectedPartnerId) {
+    if (referrals.length > 0 && !selectedPartnerId) {
       setSelectedPartnerId(referrals[0].id);
     }
-  }, [isAdminOrSupport, referrals, selectedPartnerId]);
+  }, [referrals, selectedPartnerId]);
 
-  // Find the exact Referral Partner record (linked or selected)
-  const partner = isAdminOrSupport
-    ? referrals.find(r => r.id === selectedPartnerId)
-    : referrals.find(r => 
-        r.mobileNumber === currentUser?.mobileNumber || 
-        r.id === currentUser?.id?.replace('user-ref-', '')
-      );
+  const partner = referrals.find(r => r.id === selectedPartnerId) || referrals[0];
 
-  const [aiSuggestions, setAiSuggestions] = useState<string[]>([]);
-  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
-  const [summaryTab, setSummaryTab] = useState<'chain' | 'products' | 'combined'>('chain');
-  const [chainSearch, setChainSearch] = useState('');
-  const [productSearch, setProductSearch] = useState('');
-  const [expandedPartnerId, setExpandedPartnerId] = useState<string | null>(null);
+  // Forms and Modals State
+  const [isLevelModalOpen, setIsLevelModalOpen] = useState(false);
+  const [editingLevel, setEditingLevel] = useState<PartnerLevel | null>(null);
+  const [levelForm, setLevelForm] = useState({
+    level_name: '',
+    sales_amount: 0,
+    sales_period: 'Monthly' as 'Monthly' | 'Quarterly' | 'Annually',
+    bonus_commission: 0,
+    status: 'Active' as 'Active' | 'Inactive'
+  });
 
-  // Local states for Wallet Payout Request form and validation
-  const [payoutAmount, setPayoutAmount] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'Bank Transfer' | 'UPI' | 'Cheque'>('Bank Transfer');
-  const [upiId, setUpiId] = useState('');
-  const [bankName, setBankName] = useState('');
-  const [bankAccountName, setBankAccountName] = useState('');
-  const [bankAccountNumber, setBankAccountNumber] = useState('');
-  const [ifsCode, setIfsCode] = useState('');
-  const [payoutError, setPayoutError] = useState('');
-  const [payoutSuccess, setPayoutSuccess] = useState('');
+  const [isRuleModalOpen, setIsRuleModalOpen] = useState(false);
+  const [editingRule, setEditingRule] = useState<CommissionRule | null>(null);
+  const [ruleForm, setRuleForm] = useState({
+    product_id: '',
+    partner_id: '',
+    level: 1,
+    commission_value: 10,
+    source: 'Default' as 'Default' | 'Product' | 'Partner',
+    status: 'Active' as 'Active' | 'Inactive'
+  });
 
-  // Auto-fill bank and UPI details from active partner profile
-  useEffect(() => {
-    if (partner) {
-      setBankName(partner.bankName || '');
-      setBankAccountName(partner.bankAccountName || '');
-      setBankAccountNumber(partner.bankAccountNumber || '');
-      setIfsCode(partner.ifsCode || '');
-      setUpiId(partner.upiId || '');
-    }
-  }, [partner]);
+  const [txFilterStatus, setTxFilterStatus] = useState<string>('ALL');
+  const [isProcessingOrder, setIsProcessingOrder] = useState(false);
+  const [processOrderIdInput, setProcessOrderIdInput] = useState('');
+  const [actionMessage, setActionMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const partnerWallet = partner ? wallets.find(w => w.partnerId === partner.id) : null;
+  const showFeedback = (type: 'success' | 'error', text: string) => {
+    setActionMessage({ type, text });
+    setTimeout(() => setActionMessage(null), 4000);
+  };
 
-  const handleRequestPayout = (e: React.FormEvent) => {
-    e.preventDefault();
-    setPayoutError('');
-    setPayoutSuccess('');
-
-    if (!partner) {
-      setPayoutError('Access denied: No active partner profile is linked to this session.');
-      return;
-    }
-
-    const amount = parseFloat(payoutAmount);
-    if (isNaN(amount) || amount <= 0) {
-      setPayoutError('Please specify a valid positive amount.');
-      return;
-    }
-
-    const MIN_PAYOUT_LIMIT = 500;
-    if (amount < MIN_PAYOUT_LIMIT) {
-      setPayoutError(`Minimum payout threshold is ₹${MIN_PAYOUT_LIMIT.toLocaleString('en-IN')}.`);
-      return;
-    }
-
-    const walletAvailable = partnerWallet?.availableBalance ?? 0;
-    if (amount > walletAvailable) {
-      setPayoutError(`Insufficient balance. Your available payout limit is ₹${walletAvailable.toLocaleString('en-IN')}.`);
-      return;
-    }
-
-    // Capture payment details based on method
-    let notes = '';
-    if (paymentMethod === 'Bank Transfer') {
-      if (!bankName || !bankAccountNumber || !ifsCode) {
-        setPayoutError('Please fill in Bank Name, Bank Account Number, and IFSC Code.');
-        return;
-      }
-      notes = `Bank Transfer request to: ${bankName} (Acc: ${bankAccountNumber}, IFSC: ${ifsCode})`;
-    } else if (paymentMethod === 'UPI') {
-      if (!upiId) {
-        setPayoutError('Please provide a valid UPI ID signature.');
-        return;
-      }
-      notes = `UPI disbursement request to: ${upiId}`;
+  // Partner level modal handlers
+  const openLevelModal = (level?: PartnerLevel) => {
+    if (level) {
+      setEditingLevel(level);
+      setLevelForm({
+        level_name: level.level_name,
+        sales_amount: level.sales_amount,
+        sales_period: level.sales_period,
+        bonus_commission: level.bonus_commission,
+        status: level.status
+      });
     } else {
-      notes = `Immediate disburse requested via ${paymentMethod}`;
-    }
-
-    addPayout({
-      partnerId: partner.id,
-      partnerName: partner.name,
-      partnerMobile: partner.mobileNumber,
-      amount,
-      paymentMethod,
-      notes,
-      status: 'Pending Approval',
-      bankName: paymentMethod === 'Bank Transfer' ? bankName : undefined,
-      bankAccountName: paymentMethod === 'Bank Transfer' ? bankAccountName : undefined,
-      bankAccountNumber: paymentMethod === 'Bank Transfer' ? bankAccountNumber : undefined,
-      ifsCode: paymentMethod === 'Bank Transfer' ? ifsCode : undefined,
-      upiId: paymentMethod === 'UPI' ? upiId : undefined
-    });
-
-    // Send context notification
-    addPayoutNotification({
-      partnerId: partner.id,
-      title: 'Payout Request Submitted',
-      message: `Your request for ₹${amount.toLocaleString('en-IN')} is being reviewed by the Admin team.`,
-      type: 'success'
-    });
-
-    setPayoutSuccess(`Wallet payout request of ₹${amount.toLocaleString('en-IN')} submitted successfully!`);
-    setPayoutAmount('');
-  };
-
-  // Core KPIs & Targets calculation variables
-  const orders = partner ? salesOrders.filter(o => o.referralCode === partner.referralId) : [];
-  const totalSales = orders.reduce((sum, o) => sum + o.totalValue, 0);
-  const currentMonthSales = orders
-    .filter(o => o.createdAt && o.createdAt.startsWith('2026-06'))
-    .reduce((sum, o) => sum + o.totalValue, 0);
-  const ytdSales = orders
-    .filter(o => o.createdAt && o.createdAt.startsWith('2026'))
-    .reduce((sum, o) => sum + o.totalValue, 0);
-
-  const txs = partner ? commissionTransactions.filter(tx => tx.partnerId === partner.id) : [];
-  const totalCommission = txs.reduce((sum, tx) => sum + tx.commissionAmount, 0);
-  const currentMonthCommission = txs
-    .filter(tx => tx.transactionDate && tx.transactionDate.startsWith('2026-06'))
-    .reduce((sum, tx) => sum + tx.commissionAmount, 0);
-  const ytdCommission = txs
-    .filter(tx => tx.transactionDate && tx.transactionDate.startsWith('2026'))
-    .reduce((sum, tx) => sum + tx.commissionAmount, 0);
-
-  // Helper function to extract exact commission contributions per product from a given order
-  const getProductCommissionContributionsForTx = (tx: any, order: any) => {
-    if (!order || !order.products || order.products.length === 0) return [];
-    
-    // Trace levelNo from transaction ID: comm-level-${Date.now()}-${pId}-${levelNo}-${uniqueSuffix}
-    const parts = tx.id.split('-');
-    let levelNo = 1;
-    if (parts.length >= 2) {
-      const parsedLevel = parseInt(parts[parts.length - 2]);
-      if (!isNaN(parsedLevel)) levelNo = parsedLevel;
-    }
-
-    let sponsorId: string | undefined = undefined;
-    if (order.referralCode) {
-      const found = referrals.find(r => r.referralId === order.referralCode || r.id === order.referralCode);
-      if (found) sponsorId = found.id;
-    }
-
-    if (!sponsorId && order.customerId) {
-      const customerObj = customers.find(c => c.id === order.customerId);
-      if (customerObj) {
-        if (customerObj.referralCode) {
-          const found = referrals.find(r => r.referralId === customerObj.referralCode || r.id === customerObj.referralCode);
-          if (found) sponsorId = found.id;
-        } else if (customerObj.partnerName) {
-          const found = referrals.find(r => (r.name || '').toLowerCase() === (customerObj.partnerName || '').toLowerCase());
-          if (found) sponsorId = found.id;
-        }
-      }
-    }
-
-    // 1. Calculate initial individual product contributions based on transaction type rules
-    const contribs = order.products.map((p: any) => {
-      let rate = 0;
-      if (tx.commissionType === 'Performance Commission') {
-        const activeLevel = performanceLevels.find(lvl => lvl.activeFlag === 'Active' && lvl.targetType === 'Product');
-        if (activeLevel) {
-          if (activeLevel.productTargets) {
-            const prodCfg = activeLevel.productTargets[p.productId];
-            if (prodCfg) {
-              rate = typeof prodCfg === 'object' && prodCfg !== null ? (prodCfg as any).bonusPercent : activeLevel.additionalCommissionPercent;
-            } else {
-              rate = activeLevel.additionalCommissionPercent;
-            }
-          } else {
-            rate = activeLevel.additionalCommissionPercent;
-          }
-        }
-      } else {
-        const rule = productLevelCommissions.find(
-          r => r.productId === p.productId && r.partnerId === sponsorId
-        );
-        if (rule) {
-          if (levelNo === 1) rate = rule.level1;
-          else if (levelNo === 2) rate = rule.level2;
-          else if (levelNo === 3) rate = rule.level3;
-          else if (levelNo === 4) rate = rule.level4;
-          else if (levelNo === 5) rate = rule.level5;
-        } else {
-          rate = 0;
-        }
-      }
-
-      const productTotal = p.price * p.quantity;
-      const computedComm = productTotal * (rate / 100);
-      return {
-        productId: p.productId,
-        productName: p.productName,
-        quantity: p.quantity,
-        salesValue: productTotal,
-        rate,
-        computedComm
-      };
-    });
-
-    // 2. Adjust and scale to match tx.commissionAmount exactly (handles overrides, rounding, and adjustments)
-    const sumComputed = contribs.reduce((sum: number, c: any) => sum + c.computedComm, 0);
-    const orderTotalSalesValue = order.products.reduce((sum: number, p: any) => sum + (p.price * p.quantity), 0);
-
-    return contribs.map((c: any) => {
-      let finalCommission = 0;
-      if (c.rate === 0) {
-        finalCommission = 0;
-      } else if (sumComputed > 0) {
-        finalCommission = (c.computedComm / sumComputed) * tx.commissionAmount;
-      } else if (orderTotalSalesValue > 0) {
-        finalCommission = (c.salesValue / orderTotalSalesValue) * tx.commissionAmount;
-      } else {
-        finalCommission = tx.commissionAmount / order.products.length;
-      }
-
-      // Round to 2 decimal places
-      finalCommission = Math.round(finalCommission * 100) / 100;
-
-      return {
-        productId: c.productId,
-        productName: c.productName,
-        quantity: c.quantity,
-        salesValue: c.salesValue,
-        rate: c.rate,
-        commissionAmount: finalCommission
-      };
-    });
-  };
-
-  // 1. Commission Summary by Referral Chain
-  // Map our commission transactions to the direct seller partners who driven the sales
-  const chainBreakdownMap: { [partnerId: string]: { 
-    partnerName: string;
-    partnerId: string;
-    referralCode: string;
-    levelNo: number;
-    relationText: string;
-    ordersCount: number;
-    totalSalesDrove: number;
-    totalCommissionEarned: number;
-    productsSold: { [prodId: string]: { name: string; qty: number; sales: number; commission: number } };
-  } } = {};
-
-  const sellerOrdersSeen = new Set<string>(); // "sellerId-orderId"
-  const sellerProductSalesSeen = new Set<string>(); // "sellerId-orderId-productId"
-
-  txs.forEach(tx => {
-    const order = salesOrders.find(o => o.id === tx.saleId);
-    if (!order) return;
-
-    // Direct seller who drove this order
-    const seller = referrals.find(
-      r => r.referralId === order.referralCode || r.id === order.referralCode
-    );
-    if (!seller) return;
-
-    // Derive levelNo from transaction ID
-    const parts = tx.id.split('-');
-    let levelNo = 1;
-    if (parts.length >= 2) {
-      const parsedLevel = parseInt(parts[parts.length - 2]);
-      if (!isNaN(parsedLevel)) levelNo = parsedLevel;
-    }
-
-    const relationText = levelNo === 1 ? 'Direct Sale (Level 1)' : `Chain Referral (Level ${levelNo})`;
-
-    if (!chainBreakdownMap[seller.id]) {
-      chainBreakdownMap[seller.id] = {
-        partnerName: seller.name,
-        partnerId: seller.id,
-        referralCode: seller.referralId,
-        levelNo,
-        relationText,
-        ordersCount: 0,
-        totalSalesDrove: 0,
-        totalCommissionEarned: 0,
-        productsSold: {}
-      };
-    }
-
-    const mapItem = chainBreakdownMap[seller.id];
-    mapItem.totalCommissionEarned += tx.commissionAmount;
-
-    const orderKey = `${seller.id}-${order.id}`;
-    if (!sellerOrdersSeen.has(orderKey)) {
-      sellerOrdersSeen.add(orderKey);
-      mapItem.ordersCount += 1;
-      mapItem.totalSalesDrove += order.totalValue;
-    }
-
-    // Product specific breakdown for this seller
-    const contributions = getProductCommissionContributionsForTx(tx, order);
-    contributions.forEach(contrib => {
-      if (!mapItem.productsSold[contrib.productId]) {
-        mapItem.productsSold[contrib.productId] = {
-          name: contrib.productName,
-          qty: 0,
-          sales: 0,
-          commission: 0
-        };
-      }
-      const prodAccum = mapItem.productsSold[contrib.productId];
-      prodAccum.commission += contrib.commissionAmount;
-
-      const prodKey = `${seller.id}-${order.id}-${contrib.productId}`;
-      if (!sellerProductSalesSeen.has(prodKey)) {
-        sellerProductSalesSeen.add(prodKey);
-        prodAccum.qty += contrib.quantity;
-        prodAccum.sales += contrib.salesValue;
-      }
-    });
-  });
-
-  const chainList = Object.values(chainBreakdownMap);
-
-  // 2. Commission Summary by Products
-  const productBreakdownMap: { [prodId: string]: {
-    productId: string;
-    productName: string;
-    qtySold: number;
-    totalSalesValue: number;
-    totalCommission: number;
-    ordersCount: number;
-  } } = {};
-
-  const productOrdersSeen = new Set<string>(); // "orderId-productId"
-
-  txs.forEach(tx => {
-    const order = salesOrders.find(o => o.id === tx.saleId);
-    if (!order) return;
-
-    const contributions = getProductCommissionContributionsForTx(tx, order);
-    contributions.forEach(contrib => {
-      if (!productBreakdownMap[contrib.productId]) {
-        productBreakdownMap[contrib.productId] = {
-          productId: contrib.productId,
-          productName: contrib.productName,
-          qtySold: 0,
-          totalSalesValue: 0,
-          totalCommission: 0,
-          ordersCount: 0
-        };
-      }
-      const pMap = productBreakdownMap[contrib.productId];
-      pMap.totalCommission += contrib.commissionAmount;
-
-      const prodKey = `${order.id}-${contrib.productId}`;
-      if (!productOrdersSeen.has(prodKey)) {
-        productOrdersSeen.add(prodKey);
-        pMap.qtySold += contrib.quantity;
-        pMap.totalSalesValue += contrib.salesValue;
-        pMap.ordersCount += 1;
-      }
-    });
-  });
-
-  const productList = Object.values(productBreakdownMap);
-
-  // 3. Performance Incentive Analysis
-  // Group 3a: By Period (Monthly / Quarterly Tiers) and corresponding target gaps
-  const activePeriodTargets = performanceLevels
-    .filter(lvl => lvl.activeFlag === 'Active' && lvl.targetType !== 'Product')
-    .map(lvl => {
-      const isMonthly = lvl.periodType === 'Monthly';
-      const actualSalesValue = isMonthly ? currentMonthSales : totalSales;
-      const remains = Math.max(0, lvl.targetAmount - actualSalesValue);
-      const isAchieved = actualSalesValue >= lvl.targetAmount;
-      const progressPercent = Math.min(100, (actualSalesValue / lvl.targetAmount) * 100);
-
-      return {
-        ...lvl,
-        actualSalesValue,
-        remains,
-        isAchieved,
-        progressPercent
-      };
-    })
-    .sort((a, b) => a.targetAmount - b.targetAmount);
-
-  // Group 3b: By Product Target Gaps
-  const productSalesMap: { [prodId: string]: number } = {};
-  orders.forEach(o => {
-    if (o.products) {
-      o.products.forEach(p => {
-        productSalesMap[p.productId] = (productSalesMap[p.productId] || 0) + (p.price * p.quantity);
+      setEditingLevel(null);
+      setLevelForm({
+        level_name: '',
+        sales_amount: 100000,
+        sales_period: 'Monthly',
+        bonus_commission: 5,
+        status: 'Active'
       });
     }
-  });
+    setIsLevelModalOpen(true);
+  };
 
-  const activeProductTargets: any[] = [];
-  performanceLevels
-    .filter(lvl => lvl.activeFlag === 'Active' && lvl.targetType === 'Product' && lvl.productTargets)
-    .forEach(lvl => {
-      if (!lvl.productTargets) return;
-      Object.entries(lvl.productTargets).forEach(([prodId, val]) => {
-        const prodObj = products.find(p => p.id === prodId);
-        if (!prodObj) return;
-
-        const targetAmt = typeof val === 'object' && val !== null ? (val as any).targetAmount : (val as number);
-        const bonusRate = typeof val === 'object' && val !== null ? (val as any).bonusPercent : lvl.additionalCommissionPercent;
-        
-        const actualSalesValue = productSalesMap[prodId] || 0;
-        const remains = Math.max(0, targetAmt - actualSalesValue);
-        const isAchieved = actualSalesValue >= targetAmt;
-        const progressPercent = Math.min(100, (actualSalesValue / targetAmt) * 100);
-
-        activeProductTargets.push({
-          levelId: lvl.id,
-          levelName: lvl.levelName,
-          productId: prodId,
-          productName: prodObj.name,
-          targetAmount: targetAmt,
-          bonusPercent: bonusRate,
-          actualSalesValue,
-          remains,
-          isAchieved,
-          progressPercent
-        });
-      });
-    });
-
-  // 4. Fetch dynamic suggestions from Server Side Gemini API using our endpoint
-  const fetchAISuggestions = async () => {
-    if (!partner) return;
-    setLoadingSuggestions(true);
+  const handleSaveLevel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!levelForm.level_name.trim()) return;
     try {
-      const periodGaps = activePeriodTargets.map(tgt => ({
-        tier: tgt.levelName,
-        period: tgt.periodType,
-        target: tgt.targetAmount,
-        achieved: tgt.actualSalesValue,
-        gap: tgt.remains,
-        status: tgt.isAchieved ? "Achieved" : "Pending"
-      }));
-
-      const productGaps = activeProductTargets.map(tgt => ({
-        product: tgt.productName,
-        target: tgt.targetAmount,
-        achieved: tgt.actualSalesValue,
-        gap: tgt.remains,
-        status: tgt.isAchieved ? "Achieved" : "Pending"
-      }));
-
-      const response = await fetch('/api/referral-ai-suggestions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          partnerId: partner.id,
-          partnerName: partner.name,
-          kpis: {
-            totalSales,
-            currentMonthSales,
-            ytdSales,
-            totalCommission,
-            currentMonthCommission
-          },
-          periodGaps,
-          productGaps
-        })
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        if (data.suggestions && data.suggestions.length > 0) {
-          setAiSuggestions(data.suggestions);
-        }
+      if (editingLevel) {
+        await updatePartnerLevel(editingLevel.id, levelForm);
+        showFeedback('success', `Partner level '${levelForm.level_name}' updated.`);
+      } else {
+        await addPartnerLevel(levelForm);
+        showFeedback('success', `Partner level '${levelForm.level_name}' created.`);
       }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoadingSuggestions(false);
+      setIsLevelModalOpen(false);
+    } catch (err: any) {
+      showFeedback('error', err.message || 'Failed to save partner level.');
     }
   };
 
-  useEffect(() => {
-    // Disabled in compliance with hiding Gemini AI Sales Strategy
-  }, [partner?.id, totalSales]);
+  // Commission Rule Modal Handlers
+  const openRuleModal = (rule?: CommissionRule) => {
+    if (rule) {
+      setEditingRule(rule);
+      setRuleForm({
+        product_id: rule.product_id || '',
+        partner_id: rule.partner_id || '',
+        level: rule.level,
+        commission_value: rule.commission_value,
+        source: rule.source,
+        status: rule.status
+      });
+    } else {
+      setEditingRule(null);
+      setRuleForm({
+        product_id: '',
+        partner_id: '',
+        level: 1,
+        commission_value: 10,
+        source: 'Default',
+        status: 'Active'
+      });
+    }
+    setIsRuleModalOpen(true);
+  };
 
-  if (!partner) {
-    return (
-      <div className="p-8 max-w-4xl mx-auto text-center space-y-6 bg-white border border-lime-100 rounded-3xl shadow-sm" id="no-partner-bound-view">
-        <div className="w-20 h-20 bg-rose-50 border border-rose-200 rounded-full flex items-center justify-center mx-auto text-rose-600 shadow-sm">
-          <ShieldAlert className="w-10 h-10" />
-        </div>
-        <div className="space-y-2 text-slate-900">
-          <h2 className="text-xl font-extrabold tracking-tight">Referral Profile Required</h2>
-          <p className="text-slate-600 text-sm max-w-md mx-auto leading-relaxed">
-            Your login account ({currentUser?.name}) does not have an active associated referral partner record. 
-            Kindly speak with your administrator or register on our landing interface with your phone signature.
-          </p>
-        </div>
-        <div className="inline-block bg-lime-50/50 border border-lime-100 p-4 rounded-2xl text-left text-xs font-mono max-w-sm w-full space-y-1.5 text-slate-700">
-          <p className="font-bold text-lime-800 uppercase mb-2">Technical Profile Signature</p>
-          <p><span className="text-slate-500 font-bold">Authorized Name:</span> {currentUser?.name}</p>
-          <p><span className="text-slate-500 font-bold">Role:</span> {currentUser?.role}</p>
-          <p><span className="text-slate-500 font-bold">Mobile Handshake:</span> {currentUser?.mobileNumber || 'None set'}</p>
-        </div>
-      </div>
-    );
-  }
+  const handleSaveRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const payload = {
+        product_id: ruleForm.product_id || null,
+        partner_id: ruleForm.partner_id || null,
+        level: Number(ruleForm.level),
+        commission_type: 'Percentage' as const,
+        commission_value: Number(ruleForm.commission_value),
+        source: ruleForm.partner_id ? ('Partner' as const) : ruleForm.product_id ? ('Product' as const) : ('Default' as const),
+        status: ruleForm.status
+      };
 
-  // Filter lists based on searches
-  const filteredChainList = chainList.filter(item => 
-    item.partnerName.toLowerCase().includes(chainSearch.toLowerCase()) ||
-    item.referralCode.toLowerCase().includes(chainSearch.toLowerCase())
+      if (editingRule) {
+        await updateCommissionRule(editingRule.id, payload);
+        showFeedback('success', 'Commission rule updated.');
+      } else {
+        await addCommissionRule(payload);
+        showFeedback('success', 'Commission rule created.');
+      }
+      setIsRuleModalOpen(false);
+    } catch (err: any) {
+      showFeedback('error', err.message || 'Failed to save commission rule.');
+    }
+  };
+
+  // Process order commission manually
+  const handleProcessOrderCommissions = async () => {
+    if (!processOrderIdInput.trim()) return;
+    setIsProcessingOrder(true);
+    try {
+      const result = await processOrderCommissions(processOrderIdInput.trim());
+      if (result.success) {
+        showFeedback('success', `Generated ${result.count} commission transactions for Order #${processOrderIdInput}.`);
+        setProcessOrderIdInput('');
+      } else {
+        showFeedback('error', result.error || 'No eligible commissions generated.');
+      }
+    } catch (err: any) {
+      showFeedback('error', err.message || 'Failed to process order commissions.');
+    } finally {
+      setIsProcessingOrder(false);
+    }
+  };
+
+  const openLinkSponsorModal = (targetP?: Referral) => {
+    const pToLink = targetP || partner;
+    if (!pToLink) return;
+    setTargetPartnerToLink(pToLink);
+    const existingSponsor = pToLink.referredById || pToLink.parentId || '';
+    setSelectedSponsorId(existingSponsor);
+    setCustomSponsorInput(existingSponsor);
+    setIsLinkSponsorModalOpen(true);
+  };
+
+  const handleSaveSponsorLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetPartnerToLink) return;
+    const finalSponsor = selectedSponsorId || customSponsorInput.trim();
+    try {
+      if (updateReferral) {
+        await updateReferral(targetPartnerToLink.id, { referredById: finalSponsor, parentId: finalSponsor });
+      }
+      if (updateCustomer) {
+        await updateCustomer(targetPartnerToLink.id, { referredById: finalSponsor });
+      }
+      showFeedback('success', `Direct upline sponsor updated for '${targetPartnerToLink.name}'.`);
+      setIsLinkSponsorModalOpen(false);
+    } catch (err: any) {
+      showFeedback('error', err.message || 'Failed to update sponsor link.');
+    }
+  };
+
+  // Helper to normalize strings for comparison
+  const norm = (str?: string) => (str || '').trim().toLowerCase();
+  const cleanDigits = (str?: string) => (str || '').replace(/\D/g, '');
+
+  // Helper to find a matching partner/customer record by any identifier
+  const findPartnerMatch = (identifier: string, pool: any[]) => {
+    if (!identifier) return undefined;
+    const target = norm(identifier);
+    const targetDigits = cleanDigits(identifier);
+
+    return pool.find((item: any) => {
+      if (!item) return false;
+      const itemId = norm(item.id);
+      const itemRefId = norm(item.referralId || item.referralCode);
+      const itemCustId = norm(item.customerId);
+      const itemUserId = norm(item.userId);
+      const itemEmail = norm(item.email);
+      const itemName = norm(item.name);
+      const itemMobileDigits = cleanDigits(item.mobileNumber);
+
+      if (itemId === target && itemId !== '') return true;
+      if (itemRefId === target && itemRefId !== '') return true;
+      if (itemCustId === target && itemCustId !== '') return true;
+      if (itemUserId === target && itemUserId !== '') return true;
+      if (itemEmail === target && itemEmail !== '') return true;
+      if (targetDigits.length >= 7 && itemMobileDigits === targetDigits) return true;
+      if (itemName === target && itemName !== '') return true;
+
+      return false;
+    });
+  };
+
+  // Build Upline Chain for active partner (Up to 5 Levels) vs Permanent Upline History
+  const getUplineChain = (targetPartnerId: string) => {
+    const combinedPool = [...referrals, ...(customers || [])];
+    const chain: { level: number; partner: Referral; isActiveWindow: boolean }[] = [];
+    
+    let current: any = findPartnerMatch(targetPartnerId, combinedPool) || referrals.find(r => r.id === targetPartnerId || r.referralId === targetPartnerId);
+    if (!current) return chain;
+
+    const visited = new Set<string>();
+    const currentKey = norm(current.id || current.referralId || current.customerId);
+    if (currentKey) visited.add(currentKey);
+
+    let depth = 1;
+    while (current && depth <= 10) {
+      const sponsorId = current.referredById || current.parentId || current.sponsorPartnerId || current.sponsorId || current.sponsorCode || current.referredByCode || current.referredBy;
+      if (!sponsorId) break;
+
+      const sponsor = findPartnerMatch(sponsorId, combinedPool);
+      if (!sponsor) break;
+
+      const sponsorKey = norm(sponsor.id || sponsor.referralId || sponsor.customerId || sponsor.mobileNumber);
+      if (visited.has(sponsorKey)) {
+        console.warn(`[REFERRAL HUB] Circular referral detected for sponsor ${sponsorKey}. Terminating chain.`);
+        break;
+      }
+      visited.add(sponsorKey);
+
+      const formattedSponsor: Referral = {
+        id: sponsor.id,
+        referralId: sponsor.referralId || sponsor.referralCode || sponsor.customerId || `REF-${sponsor.id}`,
+        name: sponsor.name || 'Unnamed Partner',
+        mobileNumber: sponsor.mobileNumber || '',
+        email: sponsor.email || '',
+        address: sponsor.address || '',
+        status: sponsor.status || 'Active',
+        referredById: sponsor.referredById || sponsor.parentId,
+        partnerLevelName: sponsor.partnerLevelName || 'Bronze',
+        totalSales: sponsor.totalSales || 0,
+        createdAt: sponsor.createdAt || new Date().toISOString()
+      };
+
+      chain.push({
+        level: depth,
+        partner: formattedSponsor,
+        isActiveWindow: depth <= 5
+      });
+
+      current = sponsor;
+      depth++;
+    }
+
+    return chain;
+  };
+
+  // Filtered lists
+  const filteredPartners = referrals.filter(r => 
+    r.name.toLowerCase().includes(partnerSearchKeyword.toLowerCase()) ||
+    r.referralId.toLowerCase().includes(partnerSearchKeyword.toLowerCase()) ||
+    r.mobileNumber.includes(partnerSearchKeyword)
   );
 
-  const filteredProductList = productList.filter(item => 
-    item.productName.toLowerCase().includes(productSearch.toLowerCase())
-  );
+  const filteredTransactions = commissionTransactions.filter(tx => {
+    if (txFilterStatus === 'ALL') return true;
+    return tx.status === txFilterStatus;
+  });
 
   return (
-    <div className="space-y-8 font-sans bg-lime-50 text-slate-900 p-6 md:p-8 rounded-3xl border border-lime-100 shadow-sm" id="referral-partner-hub-root">
+    <div className="space-y-6 font-sans bg-slate-50 text-slate-900 p-4 sm:p-6 rounded-3xl border border-slate-200 shadow-xs" id="referral-commission-system-root">
+      
+      {/* Top Header Banner */}
+      <div className="bg-gradient-to-r from-emerald-900 via-teal-900 to-slate-900 text-white p-6 rounded-3xl shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2 mb-1">
+            <span className="px-2.5 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-mono font-bold uppercase rounded-full tracking-wider">
+              Node.js Administrator System
+            </span>
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+          </div>
+          <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white">Rolling 5-Level Referral &amp; Commission Engine</h1>
+          <p className="text-xs text-slate-300 max-w-2xl mt-1 leading-relaxed">
+            Manage referral partners, partner levels, hierarchical commission rules (System &rarr; Product &rarr; Partner Overrides), and 5-level rolling upline calculations with duplicate protection.
+          </p>
+        </div>
 
-      {/* Admin / Support Partner Selector Combobox */}
-      {isAdminOrSupport && (
-        <div className="bg-white border border-lime-100 p-4 rounded-3xl flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm" id="admin-partner-selector-bar">
-          <div className="space-y-1 block">
-            <div className="flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-lime-600 animate-pulse shadow-[0_0_8px_#65a30d]" />
-              <h3 className="text-[10px] font-black text-lime-700 uppercase tracking-widest font-mono">Impersonation & Support Service Mode</h3>
+        {/* Action Quick Bar */}
+        <div className="flex items-center gap-2 self-start md:self-auto shrink-0">
+          <input
+            type="text"
+            placeholder="Enter Order ID to process..."
+            value={processOrderIdInput}
+            onChange={e => setProcessOrderIdInput(e.target.value)}
+            className="px-3 py-1.5 bg-white/10 border border-white/20 text-white placeholder-slate-400 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-400 w-44 sm:w-52"
+          />
+          <button
+            onClick={handleProcessOrderCommissions}
+            disabled={isProcessingOrder || !processOrderIdInput.trim()}
+            className="px-4 py-1.5 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+          >
+            {isProcessingOrder ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Coins className="w-3.5 h-3.5" />}
+            <span>Process Commissions</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Alert / Notification Feedback */}
+      {actionMessage && (
+        <div className={`p-3.5 rounded-2xl border text-xs font-semibold flex items-center gap-2 ${
+          actionMessage.type === 'success' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-800 border-rose-200'
+        }`}>
+          {actionMessage.type === 'success' ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <AlertCircle className="w-4 h-4 text-rose-600" />}
+          <span>{actionMessage.text}</span>
+        </div>
+      )}
+
+      {/* Navigation Sub-Tabs */}
+      <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto">
+        <button
+          onClick={() => setActiveTab('overview')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            activeTab === 'overview' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-200/60'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>Partner Directory &amp; KPIs</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('referral_tree')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            activeTab === 'referral_tree' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-200/60'
+          }`}
+        >
+          <Layers className="w-4 h-4" />
+          <span>5-Level Referral Tree</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('partner_levels')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            activeTab === 'partner_levels' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-200/60'
+          }`}
+        >
+          <Award className="w-4 h-4" />
+          <span>Partner Levels ({partnerLevels.length})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('commission_rules')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            activeTab === 'commission_rules' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-200/60'
+          }`}
+        >
+          <Sliders className="w-4 h-4" />
+          <span>Commission Rules ({commissionRules.length})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('commission_txs')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            activeTab === 'commission_txs' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-200/60'
+          }`}
+        >
+          <Coins className="w-4 h-4" />
+          <span>Commission Audit Log ({commissionTransactions.length})</span>
+        </button>
+      </div>
+
+      {/* TAB 1: PARTNER DIRECTORY & KPIS */}
+      {activeTab === 'overview' && (
+        <div className="space-y-6">
+          {/* Summary KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="p-4 bg-white border border-slate-200 rounded-2xl space-y-1 shadow-2xs">
+              <span className="text-[10px] font-mono font-bold text-slate-500 uppercase">Total Referral Partners</span>
+              <p className="text-xl font-extrabold text-slate-900">{referrals.length}</p>
             </div>
-            <p className="text-xs text-slate-650 max-w-xl leading-normal mt-1">
-              Currently analyzing live performance metrics for partner: <span className="text-lime-700 font-bold">{partner?.name || 'Loading...'}</span>. Query any other member via the searchable combobox.
-            </p>
+            <div className="p-4 bg-white border border-slate-200 rounded-2xl space-y-1 shadow-2xs">
+              <span className="text-[10px] font-mono font-bold text-slate-500 uppercase">Total Sales Generated</span>
+              <p className="text-xl font-extrabold text-emerald-700">
+                ₹{referrals.reduce((sum, r) => sum + (r.totalSales || 0), 0).toLocaleString('en-IN')}
+              </p>
+            </div>
+            <div className="p-4 bg-white border border-slate-200 rounded-2xl space-y-1 shadow-2xs">
+              <span className="text-[10px] font-mono font-bold text-slate-500 uppercase">Commissions Payable</span>
+              <p className="text-xl font-extrabold text-amber-600">
+                ₹{referrals.reduce((sum, r) => sum + (r.commissionPayable || 0), 0).toLocaleString('en-IN')}
+              </p>
+            </div>
+            <div className="p-4 bg-white border border-slate-200 rounded-2xl space-y-1 shadow-2xs">
+              <span className="text-[10px] font-mono font-bold text-slate-500 uppercase">Commissions Paid</span>
+              <p className="text-xl font-extrabold text-blue-600">
+                ₹{referrals.reduce((sum, r) => sum + (r.commissionPaid || 0), 0).toLocaleString('en-IN')}
+              </p>
+            </div>
           </div>
 
-          <div className="relative shrink-0 w-full md:w-80">
-            <button
-              onClick={() => setComboboxOpen(!comboboxOpen)}
-              className="w-full bg-lime-50 hover:bg-lime-100/60 border border-lime-200 transition-all text-xs font-bold py-2.5 px-4 rounded-2xl flex items-center justify-between gap-2.5 text-slate-800 shadow-inner cursor-pointer"
-              id="partner-combobox-btn"
-            >
-              <div className="flex items-center gap-2 truncate">
-                <Users className="w-4 h-4 text-lime-600 shrink-0" />
-                <span className="truncate">
-                  {partner ? (
-                    `${partner.name} #${partner.referralId}`
-                  ) : (
-                    <span className="text-slate-400 italic">No partner selected</span>
-                  )}
-                </span>
+          {/* Partner Search & Table */}
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+            <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div className="relative w-full sm:w-72">
+                <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Search partner name or code..."
+                  value={partnerSearchKeyword}
+                  onChange={e => setPartnerSearchKeyword(e.target.value)}
+                  className="pl-9 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs w-full focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
               </div>
-              <ChevronDown className={`w-4 h-4 text-slate-500 transition-transform ${comboboxOpen ? 'rotate-180 text-lime-600' : ''}`} />
-            </button>
+              <span className="text-xs font-mono text-slate-500">Showing {filteredPartners.length} of {referrals.length} partners</span>
+            </div>
 
-            {/* Dropdown panel with search filter input */}
-            <AnimatePresence>
-              {comboboxOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: 10 }}
-                  className="absolute z-50 mt-2 left-0 right-0 bg-white border border-lime-100 rounded-2xl shadow-xl p-3 space-y-2 max-h-72 flex flex-col"
-                  id="partner-combobox-dropdown"
-                >
-                  <div className="relative shrink-0">
-                    <Search className="absolute left-3 top-3.5 w-3.5 h-3.5 text-slate-400" />
-                    <input
-                      type="text"
-                      placeholder="Search partner by name, ID, or mobile..."
-                      value={partnerSearchKeyword}
-                      onChange={(e) => setPartnerSearchKeyword(e.target.value)}
-                      className="w-full bg-lime-50 text-slate-900 text-xs pl-9 pr-4 py-2.5 rounded-xl border border-lime-150 focus:border-lime-500 focus:outline-none placeholder:text-slate-405 font-medium font-sans"
-                      onClick={(e) => e.stopPropagation()}
-                      autoFocus
-                    />
-                  </div>
-
-                  <div className="overflow-y-auto flex-1 space-y-1 divide-y divide-lime-50 pr-1 select-none max-h-48">
-                    {(() => {
-                      const query = partnerSearchKeyword.toLowerCase().trim();
-                      const filtered = referrals.filter(r => 
-                        (r.name || '').toLowerCase().includes(query) ||
-                        (r.referralId || '').toLowerCase().includes(query) ||
-                        (r.mobileNumber || '').includes(query)
-                      );
-
-                      if (filtered.length === 0) {
-                        return (
-                          <div className="text-center py-4 text-xs text-slate-500 italic">
-                            No partners match search
-                          </div>
-                        );
-                      }
-
-                      return filtered.map(r => {
-                        const isSelected = r.id === partner?.id;
-                        return (
-                          <button
-                            key={r.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedPartnerId(r.id);
-                              setPartnerSearchKeyword('');
-                              setComboboxOpen(false);
-                            }}
-                            className={`w-full text-left p-2.5 rounded-xl text-xs transition duration-150 flex items-center justify-between gap-2 cursor-pointer ${
-                              isSelected 
-                                ? 'bg-lime-100 text-lime-800 font-bold' 
-                                : 'text-slate-700 hover:bg-lime-50/50'
-                            }`}
-                          >
-                            <div className="truncate pr-2">
-                              <p className="font-bold text-slate-900 text-xs truncate">{r.name}</p>
-                              <p className="text-[10px] text-slate-500 font-mono mt-0.5">Code: #{r.referralId} | {r.mobileNumber}</p>
-                            </div>
-                            {isSelected && (
-                              <Check className="w-4 h-4 text-green-600 shrink-0" />
-                            )}
-                          </button>
-                        );
-                      });
-                    })()}
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-700">
+                <thead className="bg-slate-100/70 border-b border-slate-200 text-[10px] font-mono font-bold text-slate-600 uppercase">
+                  <tr>
+                    <th className="p-3">Partner ID / Name</th>
+                    <th className="p-3">Referral Code</th>
+                    <th className="p-3">Sponsor ID</th>
+                    <th className="p-3">Partner Level</th>
+                    <th className="p-3">Total Sales</th>
+                    <th className="p-3">Earned</th>
+                    <th className="p-3">Payable</th>
+                    <th className="p-3">Status</th>
+                    <th className="p-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredPartners.map(p => (
+                    <tr key={p.id} className={`hover:bg-emerald-50/30 transition ${selectedPartnerId === p.id ? 'bg-emerald-50/60 font-medium' : ''}`}>
+                      <td className="p-3">
+                        <div className="font-bold text-slate-900">{p.name}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">ID: {p.id} | {p.mobileNumber}</div>
+                      </td>
+                      <td className="p-3 font-mono font-bold text-emerald-700">{p.referralId}</td>
+                      <td className="p-3 font-mono text-slate-600">{p.referredById || p.parentId || '—'}</td>
+                      <td className="p-3">
+                        <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full font-bold text-[10px]">
+                          {p.partnerLevelName || 'Bronze'}
+                        </span>
+                      </td>
+                      <td className="p-3 font-semibold">₹{(p.totalSales || 0).toLocaleString('en-IN')}</td>
+                      <td className="p-3 text-emerald-700 font-bold">₹{(p.commissionEarned || 0).toLocaleString('en-IN')}</td>
+                      <td className="p-3 text-amber-700 font-bold">₹{(p.commissionPayable || 0).toLocaleString('en-IN')}</td>
+                      <td className="p-3">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          p.status === 'Active' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
+                        }`}>
+                          {p.status}
+                        </span>
+                      </td>
+                      <td className="p-3 text-right">
+                        <button
+                          onClick={() => {
+                            setSelectedPartnerId(p.id);
+                            setActiveTab('referral_tree');
+                          }}
+                          className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[10px] font-bold transition flex items-center gap-1 ml-auto cursor-pointer"
+                        >
+                          <Eye className="w-3 h-3" />
+                          <span>View Tree</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
-      
-      {/* 1. Header Hero Panel (Styled with Primary: lime-600 & Secondary: green-500) */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-lime-600 to-green-500 border border-lime-500 p-6 md:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-md" id="hub-hero">
-        <div className="absolute top-0 right-0 w-80 h-80 bg-white/5 rounded-full blur-3xl pointer-events-none" />
-        <div className="space-y-2.5 relative z-10 text-white">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-white/20 text-white border border-white/30 flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-              Active Partner Status
-            </span>
-            <span className="text-xs text-lime-100 font-mono tracking-tight">Code: #{partner.referralId}</span>
-            <span className="text-xs text-lime-50/95 font-mono tracking-tight bg-lime-700/30 px-2 py-0.5 rounded-lg border border-lime-400/20">Mobile: {partner.mobileNumber}</span>
-          </div>
-          {/* 
-          <h1 className="text-2xl md:text-3xl font-black text-white tracking-tight">
-            Referral Partner Hub
-          </h1>
-          <p className="text-xs text-lime-50 leading-relaxed max-w-xl">
-            Welcome back, <span className="text-white font-extrabold">{partner.name}</span>! Track your referral tree, 
-            view product commissions in real-time, audit incentive goals, and review client outreach logs.
-          </p>
-          */}
-        </div>
-      </div>
 
-      {/* 3. KPI Index Display Panel (Cards: bg-white, Primary Accent, Secondary Accent) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6" id="hub-kpi-grids">
-        {/* Sales Index Card */}
-        <div className="bg-white border border-lime-100 rounded-3xl p-6 space-y-6 shadow-sm">
-          <div className="flex items-center justify-between border-b border-lime-50 pb-3">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 bg-lime-50 text-lime-600 border border-lime-100 rounded-2xl">
-                <BarChart3 className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="font-extrabold text-slate-950 text-sm tracking-tight">Sales Achievements</h3>
-                <p className="text-[9px] text-slate-500 font-mono">Sales generated under your code</p>
-              </div>
-            </div>
-            <span className="text-[9px] font-mono text-lime-700 bg-lime-100/50 px-2 py-0.5 rounded border border-lime-200/50 font-bold uppercase">Volume</span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            <div className="space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono block">Total Sales</span>
-              <p className="text-lg md:text-xl font-black text-slate-905">₹{(totalSales ?? 0).toLocaleString('en-IN')}</p>
-            </div>
-            <div className="space-y-1 border-l border-lime-100 pl-3">
-              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono block">Current Month</span>
-              <p className="text-lg md:text-xl font-black text-green-600">₹{(currentMonthSales ?? 0).toLocaleString('en-IN')}</p>
-            </div>
-            <div className="space-y-1 border-l border-lime-100 pl-3">
-              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono block">Year To Date</span>
-              <p className="text-lg md:text-xl font-black text-lime-600">₹{(ytdSales ?? 0).toLocaleString('en-IN')}</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Commission Index Card (Accent themed) */}
-        <div className="bg-white border border-lime-100 rounded-3xl p-6 space-y-6 shadow-sm">
-          <div className="flex items-center justify-between border-b border-lime-50 pb-3">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 bg-amber-50 text-amber-600 border border-amber-100 rounded-2xl">
-                <Coins className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="font-extrabold text-slate-950 text-sm tracking-tight">Commissions Earned</h3>
-                <p className="text-[9px] text-slate-500 font-mono">Commission summary by transaction date</p>
-              </div>
-            </div>
-            <span className="text-[9px] font-mono text-amber-700 bg-amber-100/30 px-2 py-0.5 rounded border border-amber-200/40 font-bold uppercase">Earnings</span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            <div className="space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono block">Total Reward</span>
-              <p className="text-lg md:text-xl font-black text-slate-905">₹{(totalCommission ?? 0).toLocaleString('en-IN')}</p>
-            </div>
-            <div className="space-y-1 border-l border-lime-100 pl-3">
-              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono block">Current Month</span>
-              <p className="text-lg md:text-xl font-black text-amber-600">₹{(currentMonthCommission ?? 0).toLocaleString('en-IN')}</p>
-            </div>
-            <div className="space-y-1 border-l border-lime-100 pl-3">
-              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono block">Year To Date</span>
-              <p className="text-lg md:text-xl font-black text-lime-600">₹{(ytdCommission ?? 0).toLocaleString('en-IN')}</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* WALLET SUMMARY & PAYOUT REQUEST PORTAL */}
-      <div className="bg-white border border-lime-100 rounded-3xl p-6 md:p-8 space-y-8 shadow-sm" id="wallet-payout-portal">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-lime-150 pb-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-emerald-50 text-emerald-600 border border-emerald-100 rounded-2xl">
-              <Coins className="w-5 h-5" />
-            </div>
+      {/* TAB 2: 5-LEVEL REFERRAL TREE */}
+      {activeTab === 'referral_tree' && (
+        <div className="space-y-6">
+          <div className="bg-white border border-slate-200 p-4 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-4">
             <div>
-              <h2 className="font-extrabold text-slate-900 text-lg tracking-tight">Wallet Summary & Payouts</h2>
-              <p className="text-[10px] text-slate-500 font-mono">Request and track payouts from your available commission balances</p>
+              <h3 className="font-bold text-slate-900 text-sm">Target Referral Partner Tree</h3>
+              <p className="text-xs text-slate-500">Inspect the 5-level rolling active commission window vs permanent upline history.</p>
             </div>
+            <select
+              value={selectedPartnerId}
+              onChange={e => setSelectedPartnerId(e.target.value)}
+              className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800"
+            >
+              {referrals.map(r => (
+                <option key={r.id} value={r.id}>
+                  {r.name} (#{r.referralId})
+                </option>
+              ))}
+            </select>
           </div>
-          <span className="text-[8px] font-mono bg-emerald-50 px-3 py-1 border border-emerald-150 rounded-xl text-emerald-700 font-extrabold uppercase tracking-widest leading-none">Wallet Offline Secure Link</span>
-        </div>
 
-        {/* 1. Notifications Center */}
-        {partner && payoutNotifications.filter(n => n.partnerId === partner.id && !n.isRead).length > 0 && (
-          <div className="space-y-2" id="wallet-notifications">
-            {payoutNotifications.filter(n => n.partnerId === partner.id && !n.isRead).map(n => (
-              <div key={n.id} className="p-4 bg-emerald-50/75 border border-emerald-150 rounded-2xl flex items-start gap-3 justify-between animate-fadeIn">
-                <div className="flex gap-2.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 mt-1.5 shrink-0" />
-                  <div className="space-y-0.5">
-                    <p className="text-xs font-bold text-slate-900">{n.title}</p>
-                    <p className="text-[11px] text-slate-650 leading-relaxed font-sans">{n.message}</p>
+          {/* Active Partner Focus Card */}
+          {partner && (
+            <div className="p-5 bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-full bg-emerald-600 text-white flex items-center justify-center font-black text-lg shadow-xs">
+                  {partner.name[0]}
+                </div>
+                <div>
+                  <h4 className="font-bold text-slate-900 text-base">{partner.name}</h4>
+                  <p className="text-xs text-slate-600 font-mono">Code: #{partner.referralId} | Mobile: {partner.mobileNumber}</p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-4 text-right">
+                <div>
+                  <span className="text-[9px] font-mono uppercase text-slate-400 font-bold block">Current Level</span>
+                  <span className="px-2.5 py-0.5 bg-emerald-600 text-white text-xs font-bold rounded-full">{partner.partnerLevelName || 'Bronze'}</span>
+                </div>
+                <div>
+                  <span className="text-[9px] font-mono uppercase text-slate-400 font-bold block">Total Sales</span>
+                  <span className="text-xs font-extrabold text-slate-900">₹{(partner.totalSales || 0).toLocaleString('en-IN')}</span>
+                </div>
+                <div>
+                  <button
+                    onClick={() => openLinkSponsorModal(partner)}
+                    className="px-3 py-1.5 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-2xs"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Link / Edit Sponsor</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Upline Chain Visualizer */}
+          <div className="bg-white border border-slate-200 p-6 rounded-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h4 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                <Layers className="w-4 h-4 text-emerald-600" />
+                <span>Upline Chain Resolution (5-Level Active Limit)</span>
+              </h4>
+              <div className="flex items-center gap-3">
+                <span className="text-[10px] font-mono font-bold text-slate-500 hidden md:inline">
+                  Levels 1–5: Active Commission Window | Level 6+: Permanent History Only
+                </span>
+                <button
+                  onClick={() => openLinkSponsorModal(partner)}
+                  className="px-3 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold rounded-lg transition flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Link Sponsor</span>
+                </button>
+              </div>
+            </div>
+
+            {getUplineChain(partner?.id || '').length === 0 ? (
+              <div className="p-8 text-center bg-slate-50 border border-dashed border-slate-200 rounded-xl text-slate-500 text-xs space-y-3">
+                <AlertCircle className="w-8 h-8 mx-auto text-slate-400" />
+                <div>
+                  <p className="font-bold text-slate-700">This partner has no direct upline sponsor registered.</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Link a sponsor code, mobile number, or partner ID to resolve the 5-level active commission chain.
+                  </p>
+                </div>
+                <button
+                  onClick={() => openLinkSponsorModal(partner)}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Link Direct Upline Sponsor Now</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {getUplineChain(partner?.id || '').map((node) => (
+                  <div 
+                    key={node.level}
+                    className={`p-4 rounded-xl border flex items-center justify-between transition ${
+                      node.isActiveWindow 
+                        ? 'bg-emerald-50/50 border-emerald-200' 
+                        : 'bg-slate-50 border-slate-200 opacity-60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className={`w-7 h-7 rounded-full text-xs font-mono font-bold flex items-center justify-center ${
+                        node.isActiveWindow ? 'bg-emerald-600 text-white' : 'bg-slate-400 text-white'
+                      }`}>
+                        L{node.level}
+                      </span>
+                      <div>
+                        <span className="font-bold text-slate-900 text-xs">{node.partner.name}</span>
+                        <p className="text-[10px] text-slate-500 font-mono">
+                          Referral Code: #{node.partner.referralId} | Mobile: {node.partner.mobileNumber}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase ${
+                        node.isActiveWindow 
+                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' 
+                          : 'bg-slate-200 text-slate-700'
+                      }`}>
+                        {node.isActiveWindow ? `Level ${node.level} Active Commission` : 'Historical Upline (Outside L5)'}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: PARTNER LEVEL CONFIGURATION */}
+      {activeTab === 'partner_levels' && (
+        <div className="space-y-6">
+          <div className="flex items-center justify-between bg-white border border-slate-200 p-4 rounded-2xl">
+            <div>
+              <h3 className="font-bold text-slate-900 text-sm">Partner Qualification Levels</h3>
+              <p className="text-xs text-slate-500">Define sales target thresholds and bonus commission percentages for automatic partner level qualification.</p>
+            </div>
+            <button
+              onClick={() => openLevelModal()}
+              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Partner Level</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {partnerLevels.map(lvl => (
+              <div key={lvl.id} className="bg-white border border-slate-200 p-5 rounded-2xl space-y-3 relative shadow-2xs">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <span className="font-extrabold text-slate-900 text-base">{lvl.level_name}</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase ${
+                    lvl.status === 'Active' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
+                  }`}>
+                    {lvl.status}
+                  </span>
+                </div>
+
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 font-mono">Sales Target:</span>
+                    <span className="font-bold text-slate-900">₹{Number(lvl.sales_amount).toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 font-mono">Qualification Period:</span>
+                    <span className="font-semibold text-slate-800">{lvl.sales_period}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 font-mono">Bonus Commission:</span>
+                    <span className="font-bold text-emerald-600">+{lvl.bonus_commission}%</span>
                   </div>
                 </div>
-                <button 
-                  onClick={() => markPayoutNotificationAsRead(n.id)}
-                  className="text-[10px] font-bold text-emerald-700 hover:text-emerald-900 font-mono tracking-tight cursor-pointer"
-                >
-                  Dismiss
-                </button>
+
+                <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+                  <button
+                    onClick={() => openLevelModal(lvl)}
+                    className="p-1.5 text-slate-600 hover:text-emerald-600 hover:bg-slate-100 rounded-lg transition cursor-pointer"
+                    title="Edit Level"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => deletePartnerLevel(lvl.id)}
+                    className="p-1.5 text-slate-600 hover:text-rose-600 hover:bg-slate-100 rounded-lg transition cursor-pointer"
+                    title="Delete Level"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
-        )}
-
-        {/* 2. Wallet Summary Indexes Row (Highlighting Available Balance calculation) */}
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4" id="wallet-metrics-grid">
-          {/* Box 1: Total Wallet Balance */}
-          <div className="p-4 bg-slate-50 border border-slate-150 rounded-2xl space-y-1 shadow-inner">
-            <span className="text-[9px] uppercase font-bold text-slate-400 font-mono block">Total Wallet Balance</span>
-            <p className="text-xl font-bold font-mono text-slate-800">₹{((partnerWallet?.totalBalance ?? 0) - (partnerWallet?.paidAmount ?? 0)).toLocaleString('en-IN')}</p>
-            <p className="text-[8px] font-medium text-slate-500 font-sans">Commission minus cumulative paid</p>
-          </div>
-
-          {/* Box 2: Pending Approval */}
-          <div className="p-4 bg-amber-50/40 border border-amber-150 rounded-2xl space-y-1">
-            <span className="text-[9px] uppercase font-bold text-amber-600 font-mono block">Pending Approval</span>
-            <p className="text-xl font-bold font-mono text-amber-700">₹{(partnerWallet?.pendingApprovalAmount ?? 0).toLocaleString('en-IN')}</p>
-            <p className="text-[8px] font-medium text-slate-400 font-sans">Awaiting admin signatures</p>
-          </div>
-
-          {/* Box 3: Processing */}
-          <div className="p-4 bg-indigo-50/40 border border-indigo-150 rounded-2xl space-y-1">
-            <span className="text-[9px] uppercase font-bold text-indigo-600 font-mono block">Processing Amount</span>
-            <p className="text-xl font-bold font-mono text-indigo-700">₹{(partnerWallet?.processingAmount ?? 0).toLocaleString('en-IN')}</p>
-            <p className="text-[8px] font-medium text-slate-400 font-sans">Support processing transfers</p>
-          </div>
-
-          {/* Box 4: Paid Amount */}
-          <div className="p-4 bg-emerald-50/30 border border-emerald-150 rounded-2xl space-y-1">
-            <span className="text-[9px] uppercase font-bold text-emerald-600 font-mono block">Paid Amount</span>
-            <p className="text-xl font-bold font-mono text-emerald-700">₹{(partnerWallet?.paidAmount ?? 0).toLocaleString('en-IN')}</p>
-            <p className="text-[8px] font-medium text-slate-400 font-sans">Lifetime settles complete</p>
-          </div>
-
-          {/* Box 5: Available Balance (Main callout) */}
-          <div className="col-span-2 md:col-span-1 p-4 bg-green-50 border-2 border-green-250 rounded-2xl space-y-1 shadow-md">
-            <div className="flex items-center justify-between">
-              <span className="text-[9px] uppercase font-black font-mono block text-green-700">Available Balance</span>
-              <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
-            </div>
-            <p className="text-2xl font-black font-mono text-green-800">₹{(partnerWallet?.availableBalance ?? 0).toLocaleString('en-IN')}</p>
-            <p className="text-[8px] font-bold text-green-600 font-mono leading-none">Net Eligible Balance</p>
-          </div>
         </div>
+      )}
 
-        {/* 3. Request Payout Form and History Row */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          
-          {/* Column Left: Submit Payout Request form */}
-          <div className="lg:col-span-7 bg-lime-50/20 border border-lime-150 rounded-2xl p-5 md:p-6 space-y-4">
-            <div className="border-b border-lime-100 pb-2">
-              <h3 className="font-bold text-slate-900 text-sm">Request Wallet Payout</h3>
-              <p className="text-[10px] text-slate-500 mt-0.5">Submit a legal request to withdraw commissions to your preferred account details.</p>
-            </div>
-
-            {payoutError && (
-              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs font-bold leading-normal flex items-start gap-2 animate-fadeIn">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                <p>{payoutError}</p>
-              </div>
-            )}
-
-            {payoutSuccess && (
-              <div className="p-3 bg-emerald-50 border border-emerald-250 text-emerald-800 rounded-xl text-xs font-bold leading-normal flex items-start gap-2 animate-fadeIn">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                <p>{payoutSuccess}</p>
-              </div>
-            )}
-
-            <form onSubmit={handleRequestPayout} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-black uppercase text-slate-450 font-mono block">Withdrawal Amount (₹)</label>
-                  <input 
-                    type="number"
-                    placeholder="Enter amount eg: ₹1500"
-                    value={payoutAmount}
-                    onChange={(e) => setPayoutAmount(e.target.value)}
-                    className="w-full bg-white text-slate-900 text-xs py-2.5 px-3 rounded-xl border border-lime-200 focus:outline-none focus:border-lime-500 font-mono font-bold"
-                    min="500"
-                  />
-                  <p className="text-[9px] text-slate-500">Min request limit is ₹500</p>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[10px] font-black uppercase text-slate-450 font-mono block">Choose Payment Gateway</label>
-                  <select
-                    value={paymentMethod}
-                    onChange={(e: any) => setPaymentMethod(e.target.value)}
-                    className="w-full bg-white text-slate-950 text-xs py-2.5 px-3 rounded-xl border border-lime-200 focus:outline-none focus:border-lime-500 font-sans font-bold cursor-pointer"
-                  >
-                    <option value="Bank Transfer">Bank Wire Transfer</option>
-                    <option value="UPI">UPI Digital Link ID</option>
-                    <option value="Cash">Cash Handover</option>
-                    <option value="Cheque">Physical Cheque</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Dynamic inputs based on selection */}
-              {paymentMethod === 'Bank Transfer' && (
-                <div className="bg-white border border-lime-100 p-4 rounded-xl space-y-3.5 animate-fadeIn">
-                  <p className="text-[10px] font-bold text-slate-800 uppercase font-mono border-b border-lime-50 pb-1 flex items-center gap-1.5 leading-none">
-                    <Building className="w-3.5 h-3.5" />
-                    Verified Bank Account Details
-                  </p>
-                  
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    <div className="space-y-1">
-                      <span className="text-[9px] font-bold text-slate-400 font-mono block">Bank Name</span>
-                      <input 
-                        type="text" 
-                        value={bankName}
-                        onChange={(e) => setBankName(e.target.value)}
-                        className="w-full bg-lime-50/50 text-slate-900 text-xs p-2 rounded-lg border border-lime-150 focus:outline-none focus:border-lime-500 font-sans"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <span className="text-[9px] font-bold text-slate-400 font-mono block">Account Name (Beneficiary)</span>
-                      <input 
-                        type="text" 
-                        value={bankAccountName}
-                        onChange={(e) => setBankAccountName(e.target.value)}
-                        className="w-full bg-lime-50/50 text-slate-900 text-xs p-2 rounded-lg border border-lime-150 focus:outline-none focus:border-lime-500 font-sans"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <span className="text-[9px] font-bold text-slate-400 font-mono block">Account Number</span>
-                      <input 
-                        type="text" 
-                        value={bankAccountNumber}
-                        onChange={(e) => setBankAccountNumber(e.target.value)}
-                        className="w-full bg-lime-50/50 text-slate-900 text-xs p-2 rounded-lg border border-lime-150 focus:outline-none focus:border-lime-500 font-mono"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <span className="text-[9px] font-bold text-slate-400 font-mono block">IFSC Swift Signature</span>
-                      <input 
-                        type="text" 
-                        value={ifsCode}
-                        onChange={(e) => setIfsCode(e.target.value)}
-                        className="w-full bg-lime-50/50 text-slate-900 text-xs p-2 rounded-lg border border-lime-150 focus:outline-none focus:border-lime-500 font-mono uppercase"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {paymentMethod === 'UPI' && (
-                <div className="bg-white border border-lime-100 p-4 rounded-xl space-y-2.5 animate-fadeIn">
-                  <p className="text-[10px] font-bold text-slate-800 uppercase font-mono border-b border-lime-50 pb-1 leading-none">UPI Signature Signature</p>
-                  <div className="space-y-1.5">
-                    <span className="text-[9px] font-bold text-slate-400 font-mono block">UPI ID Handle (eg: brand@okhdfcbank)</span>
-                    <input 
-                      type="text" 
-                      placeholder="username@bank"
-                      value={upiId}
-                      onChange={(e) => setUpiId(e.target.value)}
-                      className="w-full bg-lime-50/50 text-slate-900 text-xs p-2.5 rounded-lg border border-lime-150 focus:outline-none focus:border-lime-500 font-mono font-bold"
-                    />
-                  </div>
-                </div>
-              )}
-
-              <button 
-                type="submit"
-                disabled={!partnerWallet || partnerWallet.availableBalance < 500}
-                className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition duration-150 rounded-2xl text-xs font-extrabold text-white tracking-wider uppercase font-sans cursor-pointer shadow-sm text-center block"
-                id="request-payout-btn"
-              >
-                Request Payout
-              </button>
-            </form>
-          </div>
-
-          {/* Column Right: Past Request History tracker list */}
-          <div className="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-2xl p-5 space-y-4 flex flex-col">
-            <div className="border-b border-slate-200 pb-2">
-              <h3 className="font-bold text-slate-900 text-sm">Payout Status History</h3>
-              <p className="text-[10px] text-slate-500 mt-0.5">Real-time status updates of your withdraw requests</p>
-            </div>
-
-            <div className="overflow-y-auto flex-1 max-h-72 space-y-2.5 pr-1 divide-y divide-slate-150">
-              {partner && payouts.filter(p => p.partnerId === partner.id).length === 0 ? (
-                <div className="h-full flex items-center justify-center p-8 text-center text-xs text-slate-400 italic font-medium">
-                  No payout request records associated with your account yet.
-                </div>
-              ) : (
-                partner && payouts
-                  .filter(p => p.partnerId === partner.id)
-                  .map(p => {
-                    const statusColors: { [key: string]: string } = {
-                      'Pending Approval': 'bg-amber-100 text-amber-805 border-amber-200',
-                      'Approved': 'bg-blue-105 text-blue-805 border-blue-200',
-                      'Processing': 'bg-indigo-105 text-indigo-805 border-indigo-200',
-                      'Paid': 'bg-emerald-105 text-emerald-805 border-emerald-250',
-                      'Settled': 'bg-emerald-105 text-emerald-850 border-emerald-250',
-                      'Rejected': 'bg-rose-105 text-rose-805 border-rose-220'
-                    };
-
-                    return (
-                      <div key={p.id} className="pt-2.5 first:pt-0 space-y-1.5 animate-fadeIn">
-                        <div className="flex items-center justify-between gap-1.5">
-                          <div>
-                            <p className="text-xs font-black text-slate-900">₹{(p.amount ?? 0).toLocaleString('en-IN')}</p>
-                            <p className="text-[9px] text-slate-500 font-mono">{new Date(p.payoutDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} | ID: #{p.id.split('-')[1] || p.id}</p>
-                          </div>
-                          <span className={`px-2 py-0.5 rounded text-[8px] font-black uppercase tracking-wider border font-mono ${statusColors[p.status || 'Pending Approval'] || 'bg-slate-100 text-slate-800 border-slate-200'}`}>
-                            {p.status || 'Pending Approval'}
-                          </span>
-                        </div>
-                        <p className="text-[10px] text-slate-650 leading-relaxed font-sans block bg-white border border-slate-200 p-2 rounded-lg truncate whitespace-nowrap text-ellipsis" title={p.notes}>
-                          <span className="font-bold font-mono text-slate-500 text-[9px] uppercase tracking-wide mr-1">{p.paymentMethod}:</span> {p.notes || 'No payment reference note.'}
-                        </p>
-                        {p.rejectionReason && (
-                          <p className="text-[10px] text-rose-750 font-sans italic bg-rose-50 border border-rose-100 p-1.5 rounded-lg">
-                            <span className="font-bold">Rejection reason:</span> {p.rejectionReason}
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })
-              )}
-            </div>
-          </div>
-
-        </div>
-      </div>
-
-      {/* 4. Active Performance Incentives (Tiers & Gaps) */}
-      <div className="bg-white border border-lime-100 rounded-3xl p-6 space-y-6 shadow-sm" id="perf-incentives-module">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-lime-100 pb-4">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-lime-50 text-lime-600 border border-lime-100 rounded-2xl">
-              <Target className="w-5 h-5" />
-            </div>
+      {/* TAB 4: COMMISSION RULES & OVERRIDES */}
+      {activeTab === 'commission_rules' && (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between bg-white border border-slate-200 p-4 rounded-2xl gap-3">
             <div>
-              <h3 className="font-extrabold text-slate-950 text-sm tracking-tight">Achievement Gaps & Incentives</h3>
-              <p className="text-[10px] text-slate-600 font-mono">Your progress toward monthly tiers & product-specific active targets</p>
-            </div>
-          </div>
-          <span className="text-[8px] font-mono bg-lime-50 px-3 py-1 border border-lime-150 rounded-xl text-lime-700 font-extrabold uppercase tracking-widest leading-none">TARGET STATUS ENGAGED</span>
-        </div>
-
-        {/* 2-column layout for period tiers versus product targets */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          
-          {/* Column A: By Period Targets */}
-          <div className="space-y-4">
-            <h4 className="text-xs font-extrabold text-slate-450 uppercase tracking-wider flex items-center gap-2 font-mono">
-              <Calendar className="w-3.5 h-3.5 text-lime-600" />
-              Period Target Thresholds
-            </h4>
-
-            {activePeriodTargets.length === 0 ? (
-              <div className="p-6 bg-lime-50/30 border border-lime-100 rounded-2xl text-center text-xs text-slate-500 italic">
-                No active periodic targets loaded in the database.
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {activePeriodTargets.map((tier) => (
-                  <div 
-                    key={tier.id}
-                    className={`p-4 border rounded-2xl space-y-3.5 transition-all ${
-                      tier.isAchieved 
-                        ? 'bg-green-50/50 border-green-200' 
-                        : 'bg-lime-50/20 border-lime-100'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <span className={`text-xs font-black ${tier.isAchieved ? 'text-green-700' : 'text-slate-900'}`}>
-                            {tier.levelName} Tier
-                          </span>
-                          <span className="text-[8px] font-mono px-1.5 py-0.2 bg-white border border-lime-150 rounded-md text-lime-700 font-bold uppercase">
-                            {tier.periodType}
-                          </span>
-                        </div>
-                        <p className="text-[10px] text-slate-500 font-mono">Target Sales: ₹{(tier.targetAmount ?? 0).toLocaleString('en-IN')}</p>
-                      </div>
-
-                      {tier.isAchieved ? (
-                        <span className="text-[10px] font-bold font-mono text-white bg-green-500 px-2 py-0.5 rounded-lg flex items-center gap-1">
-                          <Check className="w-3.5 h-3.5" />
-                          Achieved
-                        </span>
-                      ) : (
-                        <div className="text-right">
-                          <span className="text-[10px] font-black uppercase text-amber-600 font-mono">
-                            Gap: <span className="text-slate-900">₹{(tier.remains ?? 0).toLocaleString('en-IN')}</span>
-                          </span>
-                          <p className="text-[8px] text-slate-500 italic mt-0.5 font-mono">To secure +{tier.additionalCommissionPercent}% bonus</p>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[8px] text-slate-550 font-mono font-bold">
-                        <span>Achieved: ₹{(tier.actualSalesValue ?? 0).toLocaleString('en-IN')}</span>
-                        <span>{Math.round(tier.progressPercent)}%</span>
-                      </div>
-                      <div className="h-1.5 bg-lime-100/40 rounded-full overflow-hidden border border-lime-150">
-                        <div 
-                           className={`h-full rounded-full transition-all duration-500 ${
-                            tier.isAchieved ? 'bg-green-500' : 'bg-lime-600'
-                          }`}
-                          style={{ width: `${tier.progressPercent}%` }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Column B: By Product Targets */}
-          <div className="space-y-4">
-            <h4 className="text-xs font-extrabold text-slate-450 uppercase tracking-wider flex items-center gap-2 font-mono">
-              <Award className="w-3.5 h-3.5 text-lime-600" />
-              Product-Specific Gaps
-            </h4>
-
-            {activeProductTargets.length === 0 ? (
-              <div className="p-6 bg-lime-50/30 border border-lime-100 rounded-2xl text-center text-xs text-slate-500 italic">
-                No active product performance targets mapped. Customize targets in administration settings if required.
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {activeProductTargets.map((pTarget, idx) => (
-                  <div 
-                    key={idx}
-                    className={`p-4 border rounded-2xl space-y-3.5 transition-all ${
-                      pTarget.isAchieved 
-                        ? 'bg-green-50/50 border-green-200' 
-                        : 'bg-lime-50/20 border-lime-100'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <span className={`text-xs font-black ${pTarget.isAchieved ? 'text-green-700' : 'text-slate-900'} truncate max-w-[150px]`} title={pTarget.productName}>
-                            {pTarget.productName}
-                          </span>
-                          <span className="text-[8px] font-mono px-1 bg-white border border-lime-150 rounded text-lime-700 uppercase truncate max-w-[80px]" title={pTarget.levelName}>
-                            {pTarget.levelName}
-                          </span>
-                        </div>
-                        <p className="text-[10px] text-slate-550 font-mono">Target Volume: ₹{(pTarget.targetAmount ?? 0).toLocaleString('en-IN')}</p>
-                      </div>
-
-                      {pTarget.isAchieved ? (
-                        <span className="text-[10px] font-semibold font-mono text-white bg-green-500 px-2 py-0.5 rounded-lg flex items-center gap-1 shrink-0">
-                          <Check className="w-3.5 h-3.5" />
-                          Met
-                        </span>
-                      ) : (
-                        <div className="text-right shrink-0">
-                          <span className="text-[10px] font-black uppercase text-amber-600 font-mono leading-none">
-                            Gap: <span className="text-slate-900 font-bold">₹{(pTarget.remains ?? 0).toLocaleString('en-IN')}</span>
-                          </span>
-                          <p className="text-[8px] text-slate-500 font-mono mt-0.5 font-semibold">Bonus: +{pTarget.bonusPercent}%</p>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[8px] text-slate-550 font-mono">
-                        <span>Achieved: ₹{(pTarget.actualSalesValue ?? 0).toLocaleString('en-IN')}</span>
-                        <span>{Math.round(pTarget.progressPercent)}%</span>
-                      </div>
-                      <div className="h-1.5 bg-lime-100/40 rounded-full overflow-hidden border border-lime-150">
-                        <div 
-                          className={`h-full rounded-full transition-all duration-500 ${
-                            pTarget.isAchieved ? 'bg-green-500' : 'bg-lime-600'
-                          }`}
-                          style={{ width: `${pTarget.progressPercent}%` }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 5. Grouped Commission Summaries Section */}
-      <div className="bg-white border border-lime-100 rounded-3xl p-6 space-y-6 shadow-sm" id="commission-breakdown-panel">
-        
-        {/* Toggle headers and search block */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-lime-100 pb-4">
-          <div className="space-y-1">
-            <h3 className="font-extrabold text-slate-950 text-base tracking-tight">Commission Summary breakdown</h3>
-            <p className="text-[10px] text-slate-500 font-mono">Granular grouping audit: by multi-level chains, products profiles, or combining both together</p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 p-1 bg-lime-50/70 border border-lime-150 rounded-2xl self-start w-full md:w-auto overflow-x-auto shrink-0">
-            <button
-              onClick={() => setSummaryTab('chain')}
-              className={`px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase font-mono tracking-tight transition cursor-pointer whitespace-nowrap ${
-                summaryTab === 'chain' 
-                  ? 'bg-lime-600 text-white shadow-sm' 
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-lime-100/50'
-              }`}
-            >
-              By Referral Chain
-            </button>
-            <button
-              onClick={() => setSummaryTab('products')}
-              className={`px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase font-mono tracking-tight transition cursor-pointer whitespace-nowrap ${
-                summaryTab === 'products' 
-                  ? 'bg-lime-600 text-white shadow-sm' 
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-lime-100/50'
-              }`}
-            >
-              By Products
-            </button>
-            <button
-              onClick={() => setSummaryTab('combined')}
-              className={`px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase font-mono tracking-tight transition cursor-pointer whitespace-nowrap ${
-                summaryTab === 'combined' 
-                  ? 'bg-lime-600 text-white shadow-sm' 
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-lime-100/50'
-              }`}
-            >
-              Chain & Products
-            </button>
-          </div>
-        </div>
-
-        {/* Tab content display panels */}
-        <div>
-          {summaryTab === 'chain' && (
-            <div className="space-y-4 animate-fadeIn">
-              <div className="flex items-center gap-2 max-w-sm bg-lime-50 border border-lime-200 px-3 py-1.5 rounded-xl">
-                <Search className="w-4 h-4 text-slate-500" />
-                <input 
-                  type="text"
-                  placeholder="Search referred partner or code..."
-                  value={chainSearch}
-                  onChange={(e) => setChainSearch(e.target.value)}
-                  className="bg-transparent border-none text-xs text-slate-900 focus:outline-none w-full font-sans placeholder:text-slate-400"
-                />
-              </div>
-
-              {filteredChainList.length === 0 ? (
-                <div className="p-10 text-center bg-lime-50/20 border border-lime-100 rounded-2xl text-xs text-slate-500 italic">
-                  {chainSearch ? 'No matching partners found matching search term.' : 'No multi-level chain commissions recorded yet.'}
-                </div>
-              ) : (
-                <div className="overflow-x-auto border border-lime-150 rounded-2xl bg-white">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-lime-150 bg-lime-50/55 text-slate-600 font-mono font-bold uppercase tracking-wider text-[9px]">
-                        <th className="p-4">Partner Name</th>
-                        <th className="p-4">Relationship Level</th>
-                        <th className="p-4 text-right">Orders Driven</th>
-                        <th className="p-4 text-right">Driven Sales (Total)</th>
-                        <th className="p-4 text-right text-lime-700">Commission Earned</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-lime-50 font-sans text-slate-700">
-                      {filteredChainList.map((item) => (
-                        <tr key={item.partnerId} className="hover:bg-lime-50/20 transition-all text-slate-800">
-                          <td className="p-4 flex items-center gap-2.5">
-                            <div className="w-8 h-8 rounded-full bg-lime-50 border border-lime-200 text-lime-700 flex items-center justify-center font-black uppercase text-xs">
-                              {item.partnerName?.[0]}
-                            </div>
-                            <div>
-                              <p className="font-bold text-slate-900 text-xs">{item.partnerName}</p>
-                              <p className="text-[10px] text-slate-500 font-mono">Code: #{item.referralCode}</p>
-                            </div>
-                          </td>
-                          <td className="p-4 font-mono">
-                            <span className={`px-2 py-0.5 rounded text-[9px] font-bold ${
-                              item.levelNo === 1 
-                                ? 'bg-lime-105 bg-lime-100 text-lime-800 border border-lime-200' 
-                                : 'bg-slate-100 text-slate-650 border border-slate-200'
-                            }`}>
-                              {item.relationText}
-                            </span>
-                          </td>
-                          <td className="p-4 text-right font-mono text-slate-600 font-semibold">{item.ordersCount} SO</td>
-                          <td className="p-4 text-right font-mono font-semibold text-slate-900">₹{(item.totalSalesDrove ?? 0).toLocaleString('en-IN')}</td>
-                          <td className="p-4 text-right font-mono font-bold text-lime-700 text-xs">₹{(item.totalCommissionEarned ?? 0).toLocaleString('en-IN')}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
-
-          {summaryTab === 'products' && (
-            <div className="space-y-4 animate-fadeIn">
-              <div className="flex items-center gap-2 max-w-sm bg-lime-50 border border-lime-200 px-3 py-1.5 rounded-xl">
-                <Search className="w-4 h-4 text-slate-500" />
-                <input 
-                  type="text"
-                  placeholder="Search product profile name..."
-                  value={productSearch}
-                  onChange={(e) => setProductSearch(e.target.value)}
-                  className="bg-transparent border-none text-xs text-slate-900 focus:outline-none w-full font-sans placeholder:text-slate-400"
-                />
-              </div>
-
-              {filteredProductList.length === 0 ? (
-                <div className="p-10 text-center bg-lime-50/20 border border-lime-100 rounded-2xl text-xs text-slate-500 italic">
-                  {productSearch ? 'No product contributions match search term.' : 'No product sales recorded yet.'}
-                </div>
-              ) : (
-                <div className="overflow-x-auto border border-lime-150 rounded-2xl bg-white animate-fadeIn">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-lime-150 bg-lime-50/55 text-slate-600 font-mono font-bold uppercase tracking-wider text-[9px]">
-                        <th className="p-4">Product Outline Name</th>
-                        <th className="p-4 text-right">Units Registered</th>
-                        <th className="p-4 text-right">Accumulated orders count</th>
-                        <th className="p-4 text-right">Invoice value sum</th>
-                        <th className="p-4 text-right text-lime-700">Reward contribution</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-lime-50 font-sans text-slate-700">
-                      {filteredProductList.map((item) => (
-                        <tr key={item.productId} className="hover:bg-lime-50/20 transition-all text-slate-800">
-                          <td className="p-4">
-                            <div className="flex items-center gap-3">
-                              <div className="p-1.5 bg-lime-50 border border-lime-150 rounded-lg text-lime-700">
-                                <Building className="w-3.5 h-3.5" />
-                              </div>
-                              <p className="font-bold text-slate-905 text-xs text-pretty max-w-sm">{item.productName}</p>
-                            </div>
-                          </td>
-                          <td className="p-4 text-right font-mono font-semibold text-slate-500">{item.qtySold} units</td>
-                          <td className="p-4 text-right font-mono text-slate-400">{item.ordersCount} times</td>
-                          <td className="p-4 text-right font-mono font-semibold text-slate-900">₹{(item.totalSalesValue ?? 0).toLocaleString('en-IN')}</td>
-                          <td className="p-4 text-right font-mono font-bold text-lime-700 space-y-0.5">
-                            <p className="text-xs">₹{(item.totalCommission ?? 0).toLocaleString('en-IN')}</p>
-                            <p className="text-[9px] text-slate-500 font-mono font-semibold">Avg: {item.totalSalesValue ? Math.round((item.totalCommission / item.totalSalesValue) * 1000) / 10 : 0}%</p>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
-
-          {summaryTab === 'combined' && (
-            <div className="space-y-4 animate-fadeIn" id="acc-chain-products-summary">
-              <p className="text-[11px] text-slate-500 font-mono max-w-xl">
-                Collapsible client tree hierarchy: Expand any level member referred partner in your tree below to view exact products they sold and commission yield weights.
+              <h3 className="font-bold text-slate-900 text-sm">Commission Configuration Hierarchy</h3>
+              <p className="text-xs text-slate-500">
+                Rule Precedence: <span className="font-bold text-emerald-700">Partner Override &gt; Product Rule &gt; System Default</span>.
               </p>
+            </div>
+            <button
+              onClick={() => openRuleModal()}
+              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Commission Rule / Override</span>
+            </button>
+          </div>
 
-              {chainList.length === 0 ? (
-                <div className="p-10 text-center bg-lime-50/20 border border-lime-100 rounded-2xl text-xs text-slate-500 italic">
-                  No referred tree transactions recorded yet.
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {chainList.map((seller) => {
-                    const isExpanded = expandedPartnerId === seller.partnerId;
-                    const prodSells = Object.values(seller.productsSold);
+          {/* System Default Rate Summary Card */}
+          <div className="bg-gradient-to-r from-slate-900 to-emerald-950 text-white p-5 rounded-2xl space-y-3">
+            <h4 className="font-bold text-sm text-emerald-400">System Default 5-Level Commission Rates</h4>
+            <div className="grid grid-cols-5 gap-2 text-center font-mono">
+              {[1, 2, 3, 4, 5].map(lvl => {
+                const rule = commissionRules.find(r => (!r.product_id || r.product_id === null) && (!r.partner_id || r.partner_id === null) && Number(r.level) === lvl && r.source === 'Default');
+                const defaultFallback: Record<number, number> = { 1: 10, 2: 8, 3: 6, 4: 4, 5: 2 };
+                const rate = rule ? rule.commission_value : defaultFallback[lvl];
+                return (
+                  <div key={lvl} className="p-2.5 bg-white/10 rounded-xl border border-white/10">
+                    <span className="text-[10px] text-slate-400 uppercase font-bold block">Level {lvl}</span>
+                    <span className="text-lg font-black text-emerald-300">{rate}%</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Rules List Table */}
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+            <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <h4 className="font-bold text-xs text-slate-800 uppercase tracking-wider font-mono">Active Rules &amp; Overrides</h4>
+              <span className="text-xs text-slate-500 font-mono">{commissionRules.length} Total Rules</span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-700">
+                <thead className="bg-slate-100/70 border-b border-slate-200 text-[10px] font-mono font-bold text-slate-600 uppercase">
+                  <tr>
+                    <th className="p-3">Rule Source</th>
+                    <th className="p-3">Level</th>
+                    <th className="p-3">Target Product</th>
+                    <th className="p-3">Target Partner</th>
+                    <th className="p-3">Rate</th>
+                    <th className="p-3">Status</th>
+                    <th className="p-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {commissionRules.map(rule => {
+                    const targetProd = products.find(p => p.id === rule.product_id);
+                    const targetPart = referrals.find(r => r.id === rule.partner_id);
 
                     return (
-                      <div 
-                        key={seller.partnerId} 
-                        className="border border-lime-150 rounded-2xl bg-white overflow-hidden shadow-sm"
-                      >
-                        {/* Header bar */}
-                        <div 
-                          onClick={() => setExpandedPartnerId(isExpanded ? null : seller.partnerId)}
-                          className="p-4 flex items-center justify-between gap-4 cursor-pointer hover:bg-lime-50/10 transition-all select-none"
-                        >
-                          <div className="flex items-center gap-3">
-                            <div className="w-8 h-8 rounded-full bg-lime-50 border border-lime-150 text-lime-700 flex items-center justify-center font-bold font-mono text-xs">
-                              {seller.partnerName?.[0]}
-                            </div>
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className="font-bold text-slate-900 text-xs">{seller.partnerName}</span>
-                                <span className="text-[8px] font-mono font-bold bg-lime-100 px-1.5 py-0.2 border border-lime-200 rounded text-lime-800 uppercase">
-                                  {seller.relationText}
-                                </span>
-                              </div>
-                              <p className="text-[10px] text-slate-500 font-mono mt-0.5">Partner Code: #{seller.referralCode} | Orders: {seller.ordersCount}</p>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-4">
-                            <div className="text-right">
-                              <p className="text-[9px] uppercase font-bold text-slate-400 font-mono leading-tight">Your Comm.</p>
-                              <p className="text-xs font-bold text-lime-700">₹{(seller.totalCommissionEarned ?? 0).toLocaleString('en-IN')}</p>
-                            </div>
-                            <div className="text-right hidden sm:block">
-                              <p className="text-[9px] uppercase font-bold text-slate-400 font-mono leading-tight">Total Sales</p>
-                              <p className="text-xs font-semibold text-slate-900">₹{(seller.totalSalesDrove ?? 0).toLocaleString('en-IN')}</p>
-                            </div>
-                            <ChevronDown className={`w-4 h-4 text-slate-450 transition-transform duration-300 ${isExpanded ? 'rotate-180 text-lime-600' : ''}`} />
-                          </div>
-                        </div>
-
-                        {/* Collapsible expanded detail */}
-                        <AnimatePresence initial={false}>
-                          {isExpanded && (
-                            <motion.div
-                              initial={{ height: 0 }}
-                              animate={{ height: 'auto' }}
-                              exit={{ height: 0 }}
-                              className="overflow-hidden border-t border-lime-100 bg-lime-50/30"
-                            >
-                              <div className="p-4 space-y-3.5">
-                                <p className="text-[9px] font-black uppercase text-lime-805 tracking-wider font-mono text-lime-705">Product sales & commissions generated by {seller.partnerName}:</p>
-
-                                {prodSells.length === 0 ? (
-                                  <p className="text-[11px] text-slate-500 italic pb-1">No products registered with commission outputs.</p>
-                                ) : (
-                                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                    {prodSells.map((prod, pIdx) => (
-                                      <div 
-                                        key={pIdx}
-                                        className="p-3 bg-white border border-lime-100 rounded-xl space-y-2 flex items-center justify-between shadow-xs"
-                                      >
-                                        <div className="space-y-0.5 pr-3 truncate">
-                                          <p className="text-xs font-bold text-slate-800 truncate max-w-[200px]" title={prod.name}>{prod.name}</p>
-                                          <p className="text-[10px] text-slate-500 font-mono">
-                                            Qty: <span className="text-slate-700">{prod.qty} units</span> | Sales: <span className="text-slate-700">₹{(prod.sales ?? 0).toLocaleString('en-IN')}</span>
-                                          </p>
-                                        </div>
-                                        <div className="text-right shrink-0">
-                                          <span className="text-[9px] uppercase font-bold text-lime-600 font-mono block">Your Comm.</span>
-                                          <span className="text-xs font-bold text-slate-900">₹{(prod.commission ?? 0).toLocaleString('en-IN')}</span>
-                                        </div>
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
-                      </div>
+                      <tr key={rule.id} className="hover:bg-slate-50">
+                        <td className="p-3">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase font-mono ${
+                            rule.source === 'Partner' ? 'bg-purple-100 text-purple-800' : rule.source === 'Product' ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-700'
+                          }`}>
+                            {rule.source}
+                          </span>
+                        </td>
+                        <td className="p-3 font-mono font-bold">Level {rule.level}</td>
+                        <td className="p-3">{targetProd ? targetProd.name : '— All Products —'}</td>
+                        <td className="p-3">{targetPart ? `${targetPart.name} (#${targetPart.referralId})` : '— All Partners —'}</td>
+                        <td className="p-3 font-extrabold text-emerald-700">{rule.commission_value}%</td>
+                        <td className="p-3">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            rule.status === 'Active' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
+                          }`}>
+                            {rule.status}
+                          </span>
+                        </td>
+                        <td className="p-3 text-right">
+                          <button
+                            onClick={() => openRuleModal(rule)}
+                            className="p-1 text-slate-600 hover:text-emerald-600 transition inline-block mr-1 cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => deleteCommissionRule(rule.id)}
+                            className="p-1 text-slate-600 hover:text-rose-600 transition inline-block cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
                     );
                   })}
-                </div>
-              )}
+                </tbody>
+              </table>
             </div>
-          )}
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* TAB 5: COMMISSION TRANSACTIONS AUDIT LOG */}
+      {activeTab === 'commission_txs' && (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between bg-white border border-slate-200 p-4 rounded-2xl gap-3">
+            <div>
+              <h3 className="font-bold text-slate-900 text-sm">Commission Transactions Audit Log</h3>
+              <p className="text-xs text-slate-500">Inspect historical commission payouts, status progression, and trigger reversals for refunded orders.</p>
+            </div>
+
+            {/* Filter by Status */}
+            <div className="flex items-center gap-2">
+              <Filter className="w-4 h-4 text-slate-400" />
+              <select
+                value={txFilterStatus}
+                onChange={e => setTxFilterStatus(e.target.value)}
+                className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800"
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="PENDING">PENDING</option>
+                <option value="CONFIRMED">CONFIRMED</option>
+                <option value="PAYABLE">PAYABLE</option>
+                <option value="PAID">PAID</option>
+                <option value="REVERSED">REVERSED</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-700">
+                <thead className="bg-slate-100/70 border-b border-slate-200 text-[10px] font-mono font-bold text-slate-600 uppercase">
+                  <tr>
+                    <th className="p-3">Txn ID</th>
+                    <th className="p-3">Order ID</th>
+                    <th className="p-3">Buyer Partner</th>
+                    <th className="p-3">Beneficiary (Upline)</th>
+                    <th className="p-3">Level</th>
+                    <th className="p-3">Rate</th>
+                    <th className="p-3">Base</th>
+                    <th className="p-3">Commission</th>
+                    <th className="p-3">Status</th>
+                    <th className="p-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredTransactions.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="p-6 text-center text-slate-500 italic">
+                        No commission transactions found for this filter.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredTransactions.map(tx => {
+                      const buyer = referrals.find(r => r.id === tx.buyer_partner_id);
+                      const beneficiary = referrals.find(r => r.id === tx.beneficiary_partner_id);
+
+                      return (
+                        <tr key={tx.id} className="hover:bg-slate-50">
+                          <td className="p-3 font-mono text-[10px] text-slate-500" title={tx.id}>
+                            {tx.id.slice(0, 16)}...
+                          </td>
+                          <td className="p-3 font-mono font-bold text-slate-900">{tx.order_id}</td>
+                          <td className="p-3">{buyer ? buyer.name : tx.buyer_partner_id}</td>
+                          <td className="p-3 font-bold text-emerald-900">{beneficiary ? beneficiary.name : tx.beneficiary_partner_id}</td>
+                          <td className="p-3 font-mono font-bold">L{tx.level}</td>
+                          <td className="p-3 font-bold text-slate-800">{tx.commission_rate}%</td>
+                          <td className="p-3">₹{Number(tx.commission_base_amount).toLocaleString('en-IN')}</td>
+                          <td className="p-3 font-black text-emerald-700">₹{Number(tx.commission_amount).toLocaleString('en-IN')}</td>
+                          <td className="p-3">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase ${
+                              tx.status === 'PAID' ? 'bg-blue-100 text-blue-800' :
+                              tx.status === 'PAYABLE' ? 'bg-amber-100 text-amber-800' :
+                              tx.status === 'CONFIRMED' ? 'bg-emerald-100 text-emerald-800' :
+                              tx.status === 'REVERSED' ? 'bg-rose-100 text-rose-800' :
+                              'bg-slate-100 text-slate-600'
+                            }`}>
+                              {tx.status}
+                            </span>
+                          </td>
+                          <td className="p-3 text-right">
+                            <div className="flex items-center gap-1 justify-end">
+                              {tx.status !== 'PAID' && tx.status !== 'REVERSED' && (
+                                <button
+                                  onClick={() => updateCommissionTransactionStatus(tx.id, tx.status === 'PENDING' ? 'CONFIRMED' : tx.status === 'CONFIRMED' ? 'PAYABLE' : 'PAID')}
+                                  className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-[10px] font-bold transition cursor-pointer"
+                                >
+                                  {tx.status === 'PENDING' ? 'Confirm' : tx.status === 'CONFIRMED' ? 'Make Payable' : 'Mark Paid'}
+                                </button>
+                              )}
+                              {tx.status !== 'REVERSED' && (
+                                <button
+                                  onClick={() => refundOrderCommissions(tx.order_id, 'Admin manual reversal')}
+                                  className="p-1 text-slate-500 hover:text-rose-600 transition cursor-pointer"
+                                  title="Refund &amp; Reverse"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PARTNER LEVEL MODAL */}
+      {isLevelModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4">
+            <h3 className="font-bold text-slate-900 text-base">{editingLevel ? 'Edit Partner Level' : 'Add Partner Level'}</h3>
+            <form onSubmit={handleSaveLevel} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Level Name</label>
+                <input
+                  type="text"
+                  required
+                  value={levelForm.level_name}
+                  onChange={e => setLevelForm({ ...levelForm, level_name: e.target.value })}
+                  placeholder="e.g. Bronze, Silver, Gold"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Required Sales Target (₹)</label>
+                <input
+                  type="number"
+                  required
+                  min={0}
+                  value={levelForm.sales_amount}
+                  onChange={e => setLevelForm({ ...levelForm, sales_amount: Number(e.target.value) })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Sales Period</label>
+                <select
+                  value={levelForm.sales_period}
+                  onChange={e => setLevelForm({ ...levelForm, sales_period: e.target.value as any })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                >
+                  <option value="Monthly">Monthly</option>
+                  <option value="Quarterly">Quarterly</option>
+                  <option value="Annually">Annually</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Bonus Commission (%)</label>
+                <input
+                  type="number"
+                  required
+                  min={0}
+                  max={100}
+                  value={levelForm.bonus_commission}
+                  onChange={e => setLevelForm({ ...levelForm, bonus_commission: Number(e.target.value) })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Status</label>
+                <select
+                  value={levelForm.status}
+                  onChange={e => setLevelForm({ ...levelForm, status: e.target.value as any })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                >
+                  <option value="Active">Active</option>
+                  <option value="Inactive">Inactive</option>
+                </select>
+              </div>
+
+              <div className="pt-3 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsLevelModalOpen(false)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold transition cursor-pointer"
+                >
+                  Save Level
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* COMMISSION RULE MODAL */}
+      {isRuleModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4">
+            <h3 className="font-bold text-slate-900 text-base">{editingRule ? 'Edit Commission Rule' : 'Add Commission Rule / Override'}</h3>
+            <form onSubmit={handleSaveRule} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Commission Level (1 to 5)</label>
+                <select
+                  value={ruleForm.level}
+                  onChange={e => setRuleForm({ ...ruleForm, level: Number(e.target.value) })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                >
+                  <option value={1}>Level 1 (Direct Sponsor)</option>
+                  <option value={2}>Level 2</option>
+                  <option value={3}>Level 3</option>
+                  <option value={4}>Level 4</option>
+                  <option value={5}>Level 5</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Target Product (Optional)</label>
+                <select
+                  value={ruleForm.product_id}
+                  onChange={e => setRuleForm({ ...ruleForm, product_id: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                >
+                  <option value="">— All Products (Default) —</option>
+                  {products.map(p => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Target Partner Override (Optional)</label>
+                <select
+                  value={ruleForm.partner_id}
+                  onChange={e => setRuleForm({ ...ruleForm, partner_id: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                >
+                  <option value="">— All Partners (Default) —</option>
+                  {referrals.map(r => (
+                    <option key={r.id} value={r.id}>{r.name} (#{r.referralId})</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Commission Percentage (%)</label>
+                <input
+                  type="number"
+                  required
+                  min={0}
+                  max={100}
+                  value={ruleForm.commission_value}
+                  onChange={e => setRuleForm({ ...ruleForm, commission_value: Number(e.target.value) })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Status</label>
+                <select
+                  value={ruleForm.status}
+                  onChange={e => setRuleForm({ ...ruleForm, status: e.target.value as any })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                >
+                  <option value="Active">Active</option>
+                  <option value="Inactive">Inactive</option>
+                </select>
+              </div>
+
+              <div className="pt-3 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsRuleModalOpen(false)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold transition cursor-pointer"
+                >
+                  Save Rule
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* LINK SPONSOR MODAL */}
+      {isLinkSponsorModalOpen && targetPartnerToLink && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-bold text-slate-900 text-base">Link Direct Upline Sponsor</h3>
+                <p className="text-xs text-slate-500">Assign or update direct sponsor for partner: <strong className="text-emerald-700">{targetPartnerToLink.name}</strong></p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsLinkSponsorModalOpen(false)}
+                className="p-1 hover:bg-slate-100 rounded-full text-slate-400 hover:text-slate-600 transition"
+              >
+                <XCircle className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveSponsorLink} className="space-y-4 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Select Upline Sponsor from Active Partners</label>
+                <select
+                  value={selectedSponsorId}
+                  onChange={e => {
+                    setSelectedSponsorId(e.target.value);
+                    setCustomSponsorInput(e.target.value);
+                  }}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                >
+                  <option value="">— Select Registered Partner —</option>
+                  {referrals
+                    .filter(r => r.id !== targetPartnerToLink.id)
+                    .map(r => (
+                      <option key={r.id} value={r.id}>
+                        {r.name} (#{r.referralId}) | {r.mobileNumber}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div className="relative flex py-1 items-center">
+                <div className="flex-grow border-t border-slate-200"></div>
+                <span className="flex-shrink mx-2 text-[10px] uppercase font-bold text-slate-400 font-mono">Or enter code manually</span>
+                <div className="flex-grow border-t border-slate-200"></div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Custom Sponsor Referral Code / ID / Mobile</label>
+                <input
+                  type="text"
+                  placeholder="E.g. REF-1001 or 9876543210"
+                  value={customSponsorInput}
+                  onChange={e => {
+                    setCustomSponsorInput(e.target.value);
+                    setSelectedSponsorId('');
+                  }}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Enter referral code, partner ID, customer ID, or mobile number of the sponsor.
+                </p>
+              </div>
+
+              <div className="pt-3 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsLinkSponsorModalOpen(false)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold transition cursor-pointer flex items-center gap-1"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Save Upline Link</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
     </div>
   );

@@ -49,6 +49,7 @@ export default function PaymentGatewaySettings() {
   const [webhookUrl, setWebhookUrl] = useState(payuConfig.webhook_url || '');
   const [description, setDescription] = useState(payuConfig.payment_description || '');
   const [logoUrl, setLogoUrl] = useState(payuConfig.logo_url || '');
+  const [paymentFlowMode, setPaymentFlowMode] = useState<NonNullable<PaymentGatewaySetting['payment_flow_mode']>>(payuConfig.payment_flow_mode || 'Web Redirect Flow');
 
   // UI state
   const [showSalt, setShowSalt] = useState(false);
@@ -169,14 +170,14 @@ export default function PaymentGatewaySettings() {
           environment
         })
       });
-      const data = await response.json();
-      if (response.ok && data.success) {
+      const data = await response.json().catch(() => null);
+      if (response.ok && data?.success) {
         setTestResult({ success: true, message: '✓ Connection Successful' });
       } else {
-        setTestResult({ success: false, message: '✖ Invalid Merchant Credentials' });
+        setTestResult({ success: false, message: `✖ ${data?.error || `Invalid Merchant Credentials (HTTP ${response.status})`}` });
       }
     } catch (err: any) {
-      setTestResult({ success: false, message: '✖ Connection Refused' });
+      setTestResult({ success: false, message: `✖ Connection Refused: ${err?.message || 'Unable to reach the server'}` });
     } finally {
       setIsTesting(false);
     }
@@ -198,6 +199,7 @@ export default function PaymentGatewaySettings() {
       failure_url: failureUrl,
       webhook_url: webhookUrl,
       payment_description: description,
+      payment_flow_mode: paymentFlowMode,
       logo_url: logoUrl
     });
 
@@ -485,6 +487,32 @@ export default function PaymentGatewaySettings() {
                 className="w-full bg-[#121215] border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-600 transition"
                 id="payu-payment-desc"
               />
+            </div>
+
+            {/* Payment Methods */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">Payment Methods</label>
+              <div className="flex flex-wrap gap-2" id="payu-payment-flow-mode">
+                {([
+                  { value: 'Web Redirect Flow', label: 'Web Redirect Flow' },
+                  { value: 'Native Flutter PayU SDK', label: 'Native Flutter PayU SDK' },
+                  { value: 'Both', label: 'Both — Native Flutter PayU SDK + Web Redirect Flow fallback' }
+                ] as { value: NonNullable<PaymentGatewaySetting['payment_flow_mode']>; label: string }[]).map(opt => (
+                  <button
+                    type="button"
+                    key={opt.value}
+                    onClick={() => setPaymentFlowMode(opt.value)}
+                    className={`px-3 py-2 rounded-xl text-xs font-semibold border transition ${
+                      paymentFlowMode === opt.value
+                        ? 'bg-indigo-600/10 border-indigo-600 text-indigo-400'
+                        : 'bg-[#121215] border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
+                    }`}
+                    id={`payu-payment-flow-mode-${opt.value.replace(/\s+/g, '-').toLowerCase()}`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* Timestamps */}
