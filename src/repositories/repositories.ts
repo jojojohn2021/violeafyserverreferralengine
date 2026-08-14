@@ -5,7 +5,6 @@ import {
   ProductPerformance, 
   SalesOrder, 
   CustomerPerformance, 
-  Lead, 
   Task, 
   CalendarEvent, 
   MarketingCampaign, 
@@ -13,7 +12,6 @@ import {
   WhatsAppMessage,
   WhatsAppSequenceStep,
   WhatsAppTemplate,
-  PartnerPayout,
   Influencer,
   InfluencerCampaign,
   InfluencerCollaboration,
@@ -22,7 +20,9 @@ import {
   InfluencerContent,
   BrandConfig,
   RolePermissions,
-  SystemAuditLog
+  SystemAuditLog,
+  PaymentGatewaySetting,
+  CustomerDeliveryAddress
 } from '../types';
 
 export class UserRepository extends BaseRepository<User> {
@@ -64,9 +64,9 @@ export class CustomerRepository extends BaseRepository<CustomerPerformance> {
   }
 }
 
-export class LeadRepository extends BaseRepository<Lead> {
+export class CustomerDeliveryAddressRepository extends BaseRepository<CustomerDeliveryAddress> {
   constructor() {
-    super('leads');
+    super('customer_delivery_addresses');
   }
 }
 
@@ -109,12 +109,6 @@ export class WhatsAppSequenceRepository extends BaseRepository<WhatsAppSequenceS
 export class WhatsAppTemplateRepository extends BaseRepository<WhatsAppTemplate> {
   constructor() {
     super('whatsapp_templates');
-  }
-}
-
-export class PayoutRepository extends BaseRepository<PartnerPayout> {
-  constructor() {
-    super('payouts');
   }
 }
 
@@ -172,12 +166,18 @@ export class RolePermissionsRepository extends BaseRepository<{ id: string; perm
   }
 }
 
+export class PaymentGatewaySettingRepository extends BaseRepository<PaymentGatewaySetting> {
+  constructor() {
+    super('payment_gateway_settings');
+  }
+}
+
 export const userRepository = new UserRepository();
 export const productRepository = new ProductRepository();
 export const shoppingRepository = new ShoppingRepository();
 export const orderRepository = new OrderRepository();
 export const customerRepository = new CustomerRepository();
-export const leadRepository = new LeadRepository();
+export const customerDeliveryAddressRepository = new CustomerDeliveryAddressRepository();
 export const taskRepository = new TaskRepository();
 export const eventRepository = new EventRepository();
 export const campaignRepository = new CampaignRepository();
@@ -185,7 +185,6 @@ export const referralRepository = new ReferralRepository();
 export const whatsAppMessageRepository = new WhatsAppMessageRepository();
 export const whatsAppSequenceRepository = new WhatsAppSequenceRepository();
 export const whatsAppTemplateRepository = new WhatsAppTemplateRepository();
-export const payoutRepository = new PayoutRepository();
 export const auditLogRepository = new SystemAuditLogRepository();
 export const influencerRepository = new InfluencerRepository();
 export const influencerCampaignRepository = new InfluencerCampaignRepository();
@@ -195,3 +194,5 @@ export const influencerPaymentRepository = new InfluencerPaymentRepository();
 export const influencerContentRepository = new InfluencerContentRepository();
 export const brandConfigRepository = new BrandConfigRepository();
 export const rolePermissionsRepository = new RolePermissionsRepository();
+export const paymentGatewaySettingRepository = new PaymentGatewaySettingRepository();
+

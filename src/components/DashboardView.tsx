@@ -179,23 +179,7 @@ export default function DashboardView() {
   });
 
   const getOrderCommission = (order: SalesOrder, partner: Referral | null | undefined) => {
-    if (!partner) return 0;
-    let orderCom = 0;
-    for (const item of order.products) {
-      const rule = (partner.commissions || []).find(c => c.productId === item.productId);
-      if (!rule) continue;
-      
-      const isOnline = order.orderType === 'Online' || !order.orderType;
-      const slab = isOnline ? rule.onlineSlab : rule.shopSlab;
-      if (!slab) continue;
-      
-      if (slab.type === 'percentage') {
-        orderCom += (item.price * (slab.value / 100)) * item.quantity;
-      } else {
-        orderCom += slab.value * item.quantity;
-      }
-    }
-    return orderCom;
+    return 0;
   };
 
   // 1. Total Sales Volume (Total value of referenced sales orders)

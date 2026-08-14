@@ -135,7 +135,7 @@ service cloud.firestore {
     }
 
     // Customer Addresses Collection
-    match /customer_addresses/{addressId} {
+    match /customer_delivery_addresses/{addressId} {
       allow read, write: if true;
     }
 

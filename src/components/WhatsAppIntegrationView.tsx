@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useCRM } from '../store';
-import { WhatsAppMessage, Lead } from '../types';
+import { WhatsAppMessage, CustomerPerformance } from '../types';
 import { 
   MessageSquare, Send, Smartphone, Clock, Settings, FileText, Check, 
   User, Database, Sparkles, CheckCheck, HelpCircle, Link, RefreshCw,
@@ -9,10 +9,9 @@ import {
 
 export default function WhatsAppIntegrationView() {
   const { 
-    hasAccess, leads, whatsAppMessages, sendWhatsAppMessage, 
+    hasAccess, customers, whatsAppMessages, sendWhatsAppMessage, 
     whatsAppSequence, updateSequenceStep, whatsAppTemplates,
-    deleteLeadWhatsAppMessages, deleteAllWhatsAppMessages,
-    deleteLead, syncCustomersToWhatsAppContacts, currentUser,
+    deleteAllWhatsAppMessages, syncCustomersToWhatsAppContacts, currentUser,
     referrals
   } = useCRM();
 
@@ -25,7 +24,7 @@ export default function WhatsAppIntegrationView() {
   const [whatsTab, setWhatsTab] = useState<'customers' | 'referrals' | 'delivery_logs' | 'templates' | 'sequences'>('customers');
 
   // Customer Chat specific States
-  const [selectedLeadId, setSelectedLeadId] = useState<string>(leads[0]?.id || '');
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>(customers[0]?.id || '');
   const [typedMessageCustomer, setTypedMessageCustomer] = useState('');
   const [selectedTemplateCustomer, setSelectedTemplateCustomer] = useState<string>('');
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
@@ -58,14 +57,14 @@ export default function WhatsAppIntegrationView() {
   const isSensitiveRole = currentUser && ['Support', 'Marketing', 'Sales'].includes(currentUser.role);
 
   // Filter systems
-  const filteredCustomersList = leads
-    .filter(l => l.phone)
-    .filter(l => {
+  const filteredCustomersList = customers
+    .filter(c => c.mobileNumber)
+    .filter(c => {
       if (!customerSearchQuery) return true;
       const query = customerSearchQuery.toLowerCase();
-      return l.name.toLowerCase().includes(query) || 
-             l.company.toLowerCase().includes(query) || 
-             l.phone.includes(query);
+      return (c.name || '').toLowerCase().includes(query) || 
+             (c.company || '').toLowerCase().includes(query) || 
+             (c.mobileNumber || '').includes(query);
     });
 
   const filteredReferralsList = referrals
@@ -79,16 +78,16 @@ export default function WhatsAppIntegrationView() {
     });
 
   // Current active profiles
-  const activeCustomer = leads.find(l => l.id === selectedLeadId);
+  const activeCustomer = customers.find(c => c.id === selectedCustomerId);
   const activeReferral = referrals.find(r => r.id === selectedReferralId);
 
   // Active chat arrays
   const activeCustomerMessages = whatsAppMessages
-    .filter(m => m.leadId === selectedLeadId)
+    .filter(m => m.phone === activeCustomer?.mobileNumber?.replace(/\D/g, ''))
     .sort((a,b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
 
   const activeReferralMessages = whatsAppMessages
-    .filter(m => m.leadId === selectedReferralId || (activeReferral && m.phone === activeReferral.mobileNumber.replace(/\D/g, '')))
+    .filter(m => activeReferral && m.phone === activeReferral.mobileNumber.replace(/\D/g, ''))
     .sort((a,b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
 
   // Customer Chat Handlers
@@ -97,7 +96,7 @@ export default function WhatsAppIntegrationView() {
     if (!typedMessageCustomer || !activeCustomer || !hasAccess('WhatsApp Integration', 'create')) return;
 
     if (isReal) {
-      sendWhatsAppMessage(activeCustomer.phone, typedMessageCustomer, activeCustomer.id);
+      sendWhatsAppMessage(activeCustomer.mobileNumber, typedMessageCustomer);
       const phoneClean = activeCustomer.phone.replace(/\D/g, '');
       const waUrl = `https://wa.me/${phoneClean}?text=${encodeURIComponent(typedMessageCustomer)}`;
       window.open(waUrl, '_blank', 'noopener,noreferrer');
@@ -186,8 +185,8 @@ export default function WhatsAppIntegrationView() {
   // Delivery log message helpers
   const enrichedLogs = whatsAppMessages.map(m => {
     // Try to find if either a customer or a referral partner corresponds to this message
-    const customerMatch = leads.find(l => l.id === m.leadId || (l.phone && l.phone.replace(/\D/g, '') === m.phone.replace(/\D/g, '')));
-    const referralMatch = referrals.find(r => r.id === m.leadId || (r.mobileNumber && r.mobileNumber.replace(/\D/g, '') === m.phone.replace(/\D/g, '')));
+    const customerMatch = customers.find(c => (c.mobileNumber && c.mobileNumber.replace(/\D/g, '') === m.phone.replace(/\D/g, '')));
+    const referralMatch = referrals.find(r => (r.mobileNumber && r.mobileNumber.replace(/\D/g, '') === m.phone.replace(/\D/g, '')));
     
     return {
       ...m,
@@ -241,7 +240,7 @@ export default function WhatsAppIntegrationView() {
         {/* Top-Level Tab Selection Pill - responsive Wrap layout */}
         <div className="flex flex-wrap bg-slate-100/80 border border-slate-200 rounded-2xl p-1 gap-1 shrink-0 self-start xl:self-auto shadow-sm">
           {[
-            { id: 'customers', label: 'Customers', count: leads.filter(l => l.phone).length },
+            { id: 'customers', label: 'Customers', count: customers.filter(c => c.mobileNumber).length },
             { id: 'referrals', label: 'Referral Partners', count: referrals.filter(r => r.mobileNumber).length },
             { id: 'delivery_logs', label: 'Delivery & Audit Tracker', isLogs: true },
             { id: 'templates', label: 'Meta Templates' },
@@ -262,9 +261,7 @@ export default function WhatsAppIntegrationView() {
               >
                 <span>{tab.label}</span>
                 {tab.count !== undefined && (
-                  <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-sans font-black ${
-                    isActive ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-700'
-                  }`}>
+                  <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-mono ${isActive ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-200 text-slate-700'}`}>
                     {tab.count}
                   </span>
                 )}
@@ -283,7 +280,7 @@ export default function WhatsAppIntegrationView() {
         </div>
       )}
 
-      {/* 1. CUSTOMERS CHAT TAB */}
+      {/* Main Tab Panels */}
       {whatsTab === 'customers' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-fadeIn">
           {/* Left Panel: Customer Recipients Selector */}
@@ -294,16 +291,6 @@ export default function WhatsAppIntegrationView() {
                   <Users className="w-3.5 h-3.5 text-indigo-500" />
                   Active Customers
                 </h3>
-                <button
-                  onClick={handleSyncCustomers}
-                  type="button"
-                  className="px-2.5 py-1 bg-emerald-600 font-extrabold hover:bg-emerald-700 text-white rounded-xl text-[9px] flex items-center gap-1 transition cursor-pointer shadow-sm"
-                  id="sync-directory-btn-cust"
-                  title="Sync contacts from Customer Performance Directory"
-                >
-                  <RefreshCw className="w-2.5 h-2.5" />
-                  Sync Directory
-                </button>
               </div>
 
               {/* Live search for Customers */}
@@ -325,55 +312,42 @@ export default function WhatsAppIntegrationView() {
                     No customers found matching search.
                   </div>
                 ) : (
-                  filteredCustomersList.map(l => (
+                  filteredCustomersList.map(c => (
                     <button
-                      key={l.id}
-                      onClick={() => setSelectedLeadId(l.id)}
+                      key={c.id}
+                      onClick={() => setSelectedCustomerId(c.id)}
                       className={`w-full text-left p-2.5 rounded-xl border flex items-center justify-between transition cursor-pointer ${
-                        selectedLeadId === l.id 
+                        selectedCustomerId === c.id 
                           ? 'bg-emerald-50/70 border-emerald-400 font-bold shadow-xs' 
                           : 'bg-slate-50 hover:bg-slate-100/90 border-slate-150'
                       }`}
                     >
                       <div>
-                        <div className="text-xs text-slate-800 leading-tight font-bold">{l.name}</div>
-                        <div className="text-[10px] text-slate-500 mt-0.5 font-medium">{l.company} &bull; {l.phone}</div>
+                        <div className="text-xs text-slate-800 leading-tight font-bold">{c.name}</div>
+                        <div className="text-[10px] text-slate-500 mt-0.5 font-medium">{c.company} &bull; {c.mobileNumber}</div>
                       </div>
                       <span className="text-[9px] bg-slate-200/80 px-1.5 py-0.5 rounded font-black font-sans uppercase">
-                        {l.score} pts
+                        {c.tier}
                       </span>
                     </button>
                   ))
                 )}
               </div>
 
-              {/* Data controls and action feedbacks */}
-              {whatsAppFeedback && (
-                <div className="bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 rounded-xl text-[10.5px] font-bold animate-fadeIn">
-                  {whatsAppFeedback}
-                </div>
-              )}
-
               {/* CRM insights */}
               {activeCustomer && (
                 <div className="bg-slate-50/80 border border-slate-200 rounded-2xl p-3 text-[11px] space-y-1.5 animate-fadeIn">
                   <h4 className="font-extrabold text-slate-800 border-b border-slate-200 pb-1 flex items-center gap-1 uppercase tracking-wider text-[9px]">
                     <User className="w-3 h-3 text-indigo-500" />
-                    Target Partner Insight:
+                    Target Customer Insight:
                   </h4>
                   <div className="flex justify-between">
-                    <span className="text-slate-500 font-semibold">Brand Group:</span>
+                    <span className="text-slate-500 font-semibold">Company:</span>
                     <strong className="text-slate-800">{activeCustomer.company}</strong>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-500 font-semibold">Phone Contact:</span>
-                    <strong className="text-slate-800">{activeCustomer.phone}</strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500 font-semibold">Lead Status:</span>
-                    <strong className={`${activeCustomer.status === 'Qualified' ? 'text-emerald-600' : 'text-indigo-600'}`}>
-                      {activeCustomer.status}
-                    </strong>
+                    <strong className="text-slate-800">{activeCustomer.mobileNumber}</strong>
                   </div>
                 </div>
               )}

@@ -23,13 +23,13 @@ export default function RoleSelector({ onAvatarDoubleClick }: { onAvatarDoubleCl
       role: 'Sales', 
       title: 'Sales Outbound Rep', 
       color: 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100',
-      desc: 'Outbound pipeline automation, contract leads, and customer matrices' 
+      desc: 'Outbound pipeline automation, order processing, and customer matrices' 
     },
     { 
       role: 'Marketing', 
       title: 'Marketing Specialist', 
       color: 'bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100',
-      desc: 'Campaign parameters, live lead generation funnel, & real-time ROI tracking' 
+      desc: 'Campaign parameters, live customer engagement funnel, & real-time ROI tracking' 
     },
     { 
       role: 'Support', 
@@ -41,7 +41,7 @@ export default function RoleSelector({ onAvatarDoubleClick }: { onAvatarDoubleCl
       role: 'Referral Team', 
       title: 'Referral Team', 
       color: 'bg-teal-50 border-teal-200 text-teal-700 hover:bg-teal-100',
-      desc: 'Exclusive access to registered affiliate records, commissions node, & KYC directories' 
+      desc: 'Access to registered affiliate records, partner networks, & KYC directories' 
     },
   ];
 

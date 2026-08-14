@@ -17,7 +17,6 @@ export default function SecurityControlView() {
   // Modules list in permission rule
   const modulesMock = [
     'Dashboard',
-    'Leads',
     'Tasks & Calendar',
     'Products & Clients',
     'Customer Directory',

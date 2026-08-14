@@ -27,23 +27,6 @@ export interface RolePermissions {
   'Referral Team': Permission[];
 }
 
-export interface Lead {
-  id: string;
-  name: string;
-  company: string;
-  email: string;
-  phone: string;
-  status: 'New' | 'Contacted' | 'Qualified' | 'Proposal' | 'Nurturing' | 'Unqualified';
-  score: number; // 0 to 100 lead score
-  source: string;
-  assignedTo: string; // Sales Rep Name
-  createdAt: string;
-  value: number;
-  referralCode?: string;
-  referralPartner?: string;
-  pincode?: string;
-}
-
 export interface Task {
   id: string;
   title: string;
@@ -54,7 +37,7 @@ export interface Task {
   assignedTo: string;
   category: 'Call' | 'Email' | 'Meeting' | 'Demo' | 'Task';
   linkedTo?: {
-    type: 'Lead' | 'Customer';
+    type: 'Customer';
     id: string;
     name: string;
   };
@@ -68,7 +51,7 @@ export interface CalendarEvent {
   end: string;
   type: 'Meeting' | 'Demo' | 'FollowUp' | 'CampaignRun';
   color: string;
-  linkedTo?: string; // Lead or Customer name
+  linkedTo?: string; // Customer name
 }
 
 export interface ProductPerformance {
@@ -120,10 +103,13 @@ export interface ProductPerformance {
 
 export interface CustomerPerformance {
   id: string;
+  customerId: string;
   name: string;
   company: string;
   email: string;
   mobileNumber: string;
+  countrymobilecode?: string;
+  mobilenumberwithcountrycode?: string;
   address: string;
   state: string;
   district: string;
@@ -134,8 +120,6 @@ export interface CustomerPerformance {
   lastOrderDate: string;
   tier: 'Platinum' | 'Gold' | 'Silver' | 'Bronze';
   partnerName?: string;
-  isFromLead?: boolean;
-  leadId?: string;
   referralCode?: string;
   password?: string;
 }
@@ -147,7 +131,6 @@ export interface MarketingCampaign {
   status: 'Active' | 'Paused' | 'Completed' | 'Planned';
   budget: number;
   spend: number;
-  leadsGenerated: number;
   conversions: number;
   revenueGenerated: number;
   roi: number; // ROI percentage
@@ -177,7 +160,6 @@ export interface WhatsAppMessage {
   content: string;
   timestamp: string;
   status: 'sent' | 'delivered' | 'read' | 'failed';
-  leadId?: string;
   templateName?: string;
 }
 
@@ -189,17 +171,6 @@ export interface SystemAuditLog {
   action: string;
   details: string;
   status: 'success' | 'warning' | 'denied';
-}
-
-export interface CommissionSlab {
-  type: 'percentage' | 'fixed';
-  value: number;
-}
-
-export interface ReferralCommissionRule {
-  productId: string;
-  onlineSlab: CommissionSlab;
-  shopSlab: CommissionSlab;
 }
 
 export interface Referral {
@@ -220,7 +191,6 @@ export interface Referral {
   securityRoleProfile?: UserRole;
   photo?: string;
   password?: string;
-  commissions?: ReferralCommissionRule[];
   referredById?: string;
   parentId?: string;
 }
@@ -259,55 +229,6 @@ export interface SalesOrder {
   salesChannel?: 'Amazon' | 'Flipkart' | 'Vamjo' | 'Meesho' | 'Shop' | 'Website' | 'Distributor' | 'Other Marketplace' | string;
 }
 
-export interface PartnerPayout {
-  id: string; // RequestID
-  partnerId: string; // PartnerID (references Referral.id)
-  partnerName: string; // Partner Name
-  partnerMobile: string;
-  amount: number; // RequestAmount
-  paymentMethod: 'Cash' | 'Bank Transfer' | 'UPI' | 'Cheque';
-  payoutDate: string; // RequestDate
-  notes?: string;
-  referenceNumber?: string; // PaymentReference
-  status?: 'Draft' | 'Pending Approval' | 'Approved' | 'Processing' | 'Paid' | 'Rejected' | 'Ready for disburse' | 'Settled';
-  approvedBy?: string; // ApprovedBy
-  approvedDate?: string; // ApprovedDate
-  rejectionReason?: string; // RejectionReason
-  paidDate?: string; // PaidDate
-  bankAccountNumber?: string;
-  upiId?: string;
-}
-
-export interface Wallet {
-  id: string; // WalletID
-  partnerId: string; // PartnerID
-  totalBalance: number; // Total Balance
-  availableBalance: number; // Available Balance
-  pendingApprovalAmount: number; // Pending Approval Amount
-  processingAmount: number; // Processing Amount
-  paidAmount: number; // Paid Amount
-}
-
-export interface WalletLedger {
-  id: string; // LedgerID
-  partnerId: string; // PartnerID
-  transactionType: 'Credit' | 'Debit';
-  amount: number;
-  referenceType: 'Commission' | 'Payout';
-  referenceId: string; // ReferenceID
-  createdDate: string; // CreatedDate
-}
-
-export interface PayoutNotification {
-  id: string;
-  partnerId: string;
-  title: string;
-  message: string;
-  type: 'info' | 'success' | 'warning' | 'error';
-  timestamp: string;
-  isRead: boolean;
-}
-
 export interface BrandConfig {
   logoType: 'fruits_flowers' | 'apps_grid' | 'initial' | 'custom_url';
   logoUrl?: string;
@@ -335,49 +256,6 @@ export interface ChainHistory {
   removalOrder: number; // 1 (1st), 2 (2nd), 3 (3rd), etc
   overridePercent: number; // calculated overlay %: 10, 5, 2, or 0
   removalDate: string;
-}
-
-export interface CommissionTransaction {
-  id: string; // TransactionID
-  saleId: string; // References SalesOrder.id
-  partnerId: string; // Commission receiver ID
-  commissionType: 'Referral Commission' | 'Performance Commission' | 'Override Commission' | 'Direct' | 'Level' | 'Override';
-  commissionAmount: number;
-  transactionDate: string;
-}
-
-export interface PerformanceLevelMaster {
-  id: string; // PerformanceLevelID
-  levelName: string; // Bronze / Silver / Gold / Platinum
-  targetAmount: number; // Required Sales
-  additionalCommissionPercent: number; // Bonus Commission %
-  periodType: 'Monthly' | 'Quarterly' | 'Yearly' | 'Product' | 'Campaign Period';
-  activeFlag: 'Active' | 'Inactive';
-  targetType?: 'Period' | 'Product';
-  productTargets?: { [productId: string]: number | { targetAmount: number; bonusPercent: number } };
-  partnerId?: string; // Optional: specific to a single partner
-}
-
-export interface PartnerPerformance {
-  id: string; // PartnerPerformanceID
-  partnerId: string; // Referral Partner
-  periodStartDate: string; // Target Period Start
-  periodEndDate: string; // Target Period End
-  totalSales: number; // Achieved Sales
-  performanceLevelId: string; // Achieved Level (ID or 'None')
-  additionalCommissionPercent: number; // Earned Bonus %
-  status: 'Active' | 'Expired';
-}
-
-export interface ProductLevelCommission {
-  id: string; // typically `${productId}_${partnerId}`
-  productId: string;
-  partnerId: string; // Mandatory referral partner linked to this commission allocation
-  level1: number; // Level 1 commission percentage
-  level2: number; // Level 2 commission percentage
-  level3: number; // Level 3 commission percentage
-  level4: number; // Level 4 commission percentage
-  level5: number; // Level 5 commission percentage
 }
 
 export interface ChatMessage {
@@ -416,9 +294,10 @@ export interface ProductReview {
   videos?: string[];
 }
 
-export interface CustomerAddress {
+export interface CustomerDeliveryAddress {
   id: string;
-  userId: string;
+  customerId: string;
+  userId?: string;
   name: string;
   mobileNumber: string;
   addressLine: string;
@@ -428,6 +307,8 @@ export interface CustomerAddress {
   pincode: string;
   isDefault: boolean;
 }
+
+export type CustomerAddress = CustomerDeliveryAddress;
 
 export interface Coupon {
   id: string;
@@ -489,6 +370,7 @@ export interface PaymentGatewaySetting {
   failure_url: string;
   webhook_url?: string;
   payment_description?: string;
+  payment_flow_mode?: 'Web Redirect Flow' | 'Native Flutter PayU SDK' | 'Both';
   currency: string;
   status: 'Enabled' | 'Disabled';
   logo_url?: string;
@@ -545,7 +427,6 @@ export interface Influencer {
   pincode?: string;
   language?: string;
   category?: string;
-  mobile?: string;
   whatsappMobile?: string;
   amazonWishlist?: string;
   upi?: string;

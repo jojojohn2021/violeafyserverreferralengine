@@ -6,6 +6,7 @@ import fs from "fs";
 import { GoogleGenAI } from "@google/genai";
 import { adminAuth, adminDb, adminStorage } from "./firebase-admin";
 import multer from 'multer';
+import crypto from "crypto";
 
 dotenv.config();
 
@@ -106,7 +107,7 @@ const memoryCollections = [
   "shopping_carts",
   "wishlists",
   "product_reviews",
-  "customer_addresses",
+  "customer_delivery_addresses",
   "coupons",
   "order_delivery_tracking",
   "order_delivery_requests",
@@ -465,6 +466,65 @@ app.put('/api/products/:id/image', requireAuthenticatedRequest, upload.single('i
   } catch (error: any) {
     console.error('[API] PUT /api/products/:id/image error:', error);
     return res.status(500).json({ error: error?.message || 'Failed to update product image' });
+  }
+});
+
+app.post("/api/payment/test-connection", async (req, res) => {
+  try {
+    const { merchant_key, merchant_salt, environment } = req.body || {};
+    const key = String(merchant_key || "").trim();
+
+    // merchant_salt arrives base64-encoded from the client; fall back to the raw value if decoding fails
+    let salt = String(merchant_salt || "").trim();
+    try {
+      const decoded = Buffer.from(salt, "base64").toString("utf-8");
+      if (decoded) salt = decoded;
+    } catch {
+      // keep raw salt value
+    }
+
+    if (!key || !salt) {
+      return res.status(400).json({ success: false, error: "Merchant key and salt are required" });
+    }
+
+    const dummyTxnId = `verify_${Date.now()}`;
+    const hash = crypto.createHash("sha512").update(`${key}|verify_payment|${dummyTxnId}|${salt}`).digest("hex");
+    const payuUrl = environment === "Production"
+      ? "https://info.payu.in/merchant/postservice.php?form=2"
+      : "https://test.payu.in/merchant/postservice.php?form=2";
+
+    const payuResponse = await fetch(payuUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ key, command: "verify_payment", var1: dummyTxnId, hash }).toString(),
+    });
+
+    const rawText = await payuResponse.text();
+    let data: any = null;
+    try { data = JSON.parse(rawText); } catch { data = null; }
+
+    if (!payuResponse.ok || !data) {
+      return res.json({ success: false, error: `Could not reach PayU (HTTP ${payuResponse.status}). Check the environment and network connectivity.` });
+    }
+
+    // PayU returns "Invalid Hash" both for a genuine key/salt mismatch and for accounts that
+    // haven't enabled Webservice API access in the PayU dashboard, so surface actionable guidance.
+    if (data.status === 0 && /invalid hash/i.test(data.msg || "")) {
+      return res.json({
+        success: false,
+        error: `PayU: ${data.msg} — double-check the Merchant Salt matches your PayU dashboard exactly, and confirm "Webservice API" access is enabled for this merchant account.`
+      });
+    }
+
+    const authFailurePattern = /invalid key|authentication fail|merchant.*not found|invalid request/i;
+    if (data.status === 0 && authFailurePattern.test(data.msg || "")) {
+      return res.json({ success: false, error: `PayU: ${data.msg || "Invalid merchant key"}` });
+    }
+
+    return res.json({ success: true, message: "Merchant credentials verified with PayU" });
+  } catch (error: any) {
+    console.error("[API] /api/payment/test-connection error:", error);
+    return res.status(502).json({ success: false, error: error?.message || "Unable to reach the PayU gateway" });
   }
 });
 
