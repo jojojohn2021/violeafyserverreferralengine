@@ -3,12 +3,12 @@ import {
   UserRole, User, Permission, RolePermissions, Task, 
   CalendarEvent, ProductPerformance, CustomerPerformance, MarketingCampaign, 
   WhatsAppTemplate, WhatsAppSequenceStep, WhatsAppMessage, SystemAuditLog, Referral,
-  SalesOrder, SalesProduct, BrandConfig, ReferralChain, ChainHistory,
+  SalesOrder, SalesProduct, BrandConfig, FormatInvoice, ReferralChain, ChainHistory,
   Influencer, InfluencerCampaign, InfluencerCollaboration, InfluencerDispatch, 
   InfluencerPayment, InfluencerContent,
   ShoppingCartItem, WishlistItem, ProductReview, CustomerAddress, CustomerDeliveryAddress, Coupon, 
   OrderDeliveryTracking, OrderReturnRequest, OrderRefund, PaymentTransaction, PaymentGatewaySetting, DeliveryCharge,
-  PartnerLevel, CommissionRule, CommissionTransaction
+  PartnerLevel, CommissionRule, CommissionTransaction, Category, Brand, BrandOwner
 } from './types';
 import { db, auth, initError } from './firebase';
 import { 
@@ -46,7 +46,13 @@ import {
   customerDeliveryAddressRepository,
   partnerLevelRepository,
   commissionRuleRepository,
-  commissionTransactionRepository
+  commissionTransactionRepository,
+  customerIndexRepository,
+  referralLinkRepository,
+  formatInvoiceRepository,
+  categoryRepository,
+  brandRepository,
+  brandOwnerRepository
 } from './repositories/repositories';
 
 export interface CRMContextType {
@@ -172,6 +178,21 @@ export interface CRMContextType {
 
   customCategories: string[];
   setCustomCategories: React.Dispatch<React.SetStateAction<string[]>>;
+  categories: Category[];
+  uploadCategoryPicture: (categoryName: string, file: File) => Promise<void>;
+  createCategory: (category: Omit<Category, 'id'>) => Promise<Category>;
+  updateCategory: (id: string, updates: Partial<Category>) => Promise<Category>;
+  deleteCategory: (id: string) => Promise<void>;
+  brands: Brand[];
+  createBrand: (brand: Omit<Brand, 'id'>) => Promise<Brand>;
+  updateBrand: (id: string, updates: Partial<Brand>) => Promise<Brand>;
+  deleteBrand: (id: string) => Promise<void>;
+  uploadBrandPicture: (brandName: string, file: File, owner?: string) => Promise<void>;
+  brandOwners: BrandOwner[];
+  createBrandOwner: (owner: Omit<BrandOwner, 'id'>) => Promise<BrandOwner>;
+  updateBrandOwner: (id: string, updates: Partial<BrandOwner>) => Promise<BrandOwner>;
+  deleteBrandOwner: (id: string) => Promise<void>;
+  uploadBrandOwnerPicture: (ownerName: string, file: File) => Promise<void>;
   customBrands: {name: string, owner: string}[];
   setCustomBrands: React.Dispatch<React.SetStateAction<{name: string, owner: string}[]>>;
   customBrandOwners: string[];
@@ -224,6 +245,11 @@ export interface CRMContextType {
   addDeliveryCharge: (charge: DeliveryCharge) => void;
   updateDeliveryCharge: (id: string, updates: Partial<DeliveryCharge>) => void;
   deleteDeliveryCharge: (id: string) => void;
+
+  formatInvoices: FormatInvoice[];
+  addFormatInvoice: (invoice: Omit<FormatInvoice, 'id'>) => Promise<void>;
+  updateFormatInvoice: (id: string, updates: Partial<FormatInvoice>) => Promise<void>;
+  setDefaultFormatInvoice: (id: string) => Promise<void>;
 
   // Referral & Rolling 5-Level Commission State & Actions
   partnerLevels: PartnerLevel[];
@@ -372,6 +398,9 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [chainHistories, setChainHistories] = useState<ChainHistory[]>([]);
 
   const [customCategories, setCustomCategories] = useState<string[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [brands, setBrands] = useState<Brand[]>([]);
+  const [brandOwners, setBrandOwners] = useState<BrandOwner[]>([]);
   const [customBrands, setCustomBrands] = useState<{name: string, owner: string}[]>([]);
   const [customBrandOwners, setCustomBrandOwners] = useState<string[]>([]);
 
@@ -387,6 +416,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [paymentTransactions, setPaymentTransactions] = useState<PaymentTransaction[]>([]);
   const [paymentGatewaySettings, setPaymentGatewaySettings] = useState<PaymentGatewaySetting[]>([]);
   const [deliveryCharges, setDeliveryCharges] = useState<DeliveryCharge[]>([]);
+  const [formatInvoices, setFormatInvoices] = useState<FormatInvoice[]>([]);
   const [partnerLevels, setPartnerLevels] = useState<PartnerLevel[]>([]);
   const [commissionRules, setCommissionRules] = useState<CommissionRule[]>([]);
   const [commissionTransactions, setCommissionTransactions] = useState<CommissionTransaction[]>([]);
@@ -436,7 +466,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fetchedCustomerDeliveryAddresses,
         fetchedPartnerLevels,
         fetchedCommissionRules,
-        fetchedCommissionTransactions
+        fetchedCommissionTransactions,
+        fetchedFormatInvoices
       ] = await Promise.all([
         userRepository.getAll(),
         productRepository.getAll(),
@@ -453,7 +484,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         customerDeliveryAddressRepository.getAll(),
         partnerLevelRepository.getAll(),
         commissionRuleRepository.getAll(),
-        commissionTransactionRepository.getAll()
+        commissionTransactionRepository.getAll(),
+        formatInvoiceRepository.getAll()
       ]);
 
       setRegisteredUsers(fetchedUsers);
@@ -463,6 +495,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setTasks(fetchedTasks);
       setCalendarEvents(fetchedEvents);
       setCampaigns(fetchedCampaigns);
+      setFormatInvoices(fetchedFormatInvoices);
 
       // Derive referral partners strictly from CUSTOMERS table, excluding administrative users
       const adminUserIds = new Set(fetchedUsers.map(u => String(u.id)));
@@ -532,6 +565,40 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       } catch (e) {
         // Payment gateway settings optional initialization
+      }
+
+      try {
+        const fetchedCategories = await categoryRepository.getAll();
+        setCategories(fetchedCategories);
+        if (fetchedCategories.length > 0) {
+          setCustomCategories(prev => Array.from(new Set([...prev, ...fetchedCategories.map(c => c.name)])));
+        }
+      } catch (e) {
+        // Category images optional initialization
+      }
+
+      try {
+        const fetchedBrands = await brandRepository.getAll();
+        setBrands(fetchedBrands);
+        if (fetchedBrands.length > 0) {
+          setCustomBrands(prev => {
+            const existingNames = new Set(prev.map(b => b.name.toLowerCase()));
+            const newOnes = fetchedBrands.filter(b => !existingNames.has(b.name.toLowerCase())).map(b => ({ name: b.name, owner: b.owner || 'Generic Owner' }));
+            return [...prev, ...newOnes];
+          });
+        }
+      } catch (e) {
+        // Brands optional initialization
+      }
+
+      try {
+        const fetchedBrandOwners = await brandOwnerRepository.getAll();
+        setBrandOwners(fetchedBrandOwners);
+        if (fetchedBrandOwners.length > 0) {
+          setCustomBrandOwners(prev => Array.from(new Set([...prev, ...fetchedBrandOwners.map(o => o.name)])));
+        }
+      } catch (e) {
+        // Brand owners optional initialization
       }
 
       setLastSyncedAt(new Date().toISOString());
@@ -939,8 +1006,149 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteCustomer = useCallback(async (id: string) => {
     try {
+      const targetCustomer = customers.find(c => c.id === id);
+      const customerIdVal = targetCustomer?.customerId || id;
+      const refCodeVal = targetCustomer?.referralCode || '';
+      const mobileVal = targetCustomer?.mobileNumber || '';
+      const emailVal = targetCustomer?.email || '';
+      const nameVal = targetCustomer?.name || '';
+
+      // 1. Delete linked delivery address tables
+      const linkedAddresses = customerDeliveryAddresses.filter(addr => 
+        addr.customerId === id || 
+        addr.customerId === customerIdVal || 
+        addr.userId === id || 
+        (mobileVal && addr.mobileNumber === mobileVal)
+      );
+      if (linkedAddresses.length > 0) {
+        await Promise.all(linkedAddresses.map(addr => customerDeliveryAddressRepository.delete(addr.id)));
+        const deletedAddressIds = new Set(linkedAddresses.map(a => a.id));
+        setCustomerDeliveryAddresses(prev => prev.filter(a => !deletedAddressIds.has(a.id)));
+        setCustomerAddresses(prev => prev.filter(a => !deletedAddressIds.has(a.id)));
+      }
+
+      // 2. Delete linked referral link table records
+      const linkedReferrals = referrals.filter(r => 
+        r.id === id || 
+        r.referralId === id || 
+        r.referralId === customerIdVal || 
+        (refCodeVal && r.referralId === refCodeVal) || 
+        r.userId === id || 
+        (mobileVal && r.mobileNumber === mobileVal) || 
+        (emailVal && r.email === emailVal)
+      );
+      if (linkedReferrals.length > 0) {
+        await Promise.all(linkedReferrals.map(r => referralRepository.delete(r.id)));
+        const deletedReferralIds = new Set(linkedReferrals.map(r => r.id));
+        setReferrals(prev => prev.filter(r => !deletedReferralIds.has(r.id)));
+      }
+
+      // Delete linked referral links from referral_links collection if any
+      try {
+        const allReferralLinks = await referralLinkRepository.getAll();
+        const matchingRefLinks = allReferralLinks.filter((link: any) => 
+          link.id === id || 
+          link.customerId === id || 
+          link.customerId === customerIdVal || 
+          (refCodeVal && link.referralCode === refCodeVal) || 
+          (mobileVal && link.mobileNumber === mobileVal)
+        );
+        if (matchingRefLinks.length > 0) {
+          await Promise.all(matchingRefLinks.map((link: any) => referralLinkRepository.delete(link.id)));
+        }
+      } catch (refLinkErr) {
+        console.warn('[deleteCustomer] Referral links cleanup skipped:', refLinkErr);
+      }
+
+      // 3. Delete linked index tables
+      try {
+        const allIndexDocs = await customerIndexRepository.getAll();
+        const matchingIndexes = allIndexDocs.filter((idx: any) => 
+          idx.id === id || 
+          idx.customerId === id || 
+          idx.customerId === customerIdVal || 
+          (refCodeVal && idx.referralCode === refCodeVal) || 
+          (mobileVal && idx.mobileNumber === mobileVal)
+        );
+        if (matchingIndexes.length > 0) {
+          await Promise.all(matchingIndexes.map((idx: any) => customerIndexRepository.delete(idx.id)));
+        }
+      } catch (indexErr) {
+        console.warn('[deleteCustomer] Customer index cleanup skipped:', indexErr);
+      }
+
+      // 4. Corresponding referral id and referral name should change to empty
+      const updatedCustomersToPersist: { id: string; updates: Partial<CustomerPerformance> }[] = [];
+      const updatedCustomersState = customers
+        .filter(c => c.id !== id)
+        .map(c => {
+          let modified = false;
+          const updates: Partial<CustomerPerformance> = {};
+          if (c.referredById === id || c.referredById === customerIdVal || (refCodeVal && c.referredById === refCodeVal)) {
+            updates.referredById = '';
+            modified = true;
+          }
+          if (c.parentId === id || c.parentId === customerIdVal || (refCodeVal && c.parentId === refCodeVal)) {
+            updates.parentId = '';
+            modified = true;
+          }
+          if (c.partnerName && (c.partnerName === nameVal || (targetCustomer?.partnerName && c.partnerName === targetCustomer.partnerName))) {
+            updates.partnerName = '';
+            modified = true;
+          }
+          if (modified) {
+            updatedCustomersToPersist.push({ id: c.id, updates });
+            return { ...c, ...updates };
+          }
+          return c;
+        });
+
+      if (updatedCustomersToPersist.length > 0) {
+        await Promise.all(updatedCustomersToPersist.map(item => customerRepository.update(item.id, item.updates)));
+      }
+
+      const updatedReferralsToPersist: { id: string; updates: Partial<Referral> }[] = [];
+      const updatedReferralsState = referrals
+        .filter(r => r.id !== id && !linkedReferrals.some(lr => lr.id === r.id))
+        .map(r => {
+          let modified = false;
+          const updates: Partial<Referral> = {};
+          if (r.referredById === id || r.referredById === customerIdVal || (refCodeVal && r.referredById === refCodeVal)) {
+            updates.referredById = '';
+            modified = true;
+          }
+          if (r.parentId === id || r.parentId === customerIdVal || (refCodeVal && r.parentId === refCodeVal)) {
+            updates.parentId = '';
+            modified = true;
+          }
+          if (modified) {
+            updatedReferralsToPersist.push({ id: r.id, updates });
+            return { ...r, ...updates };
+          }
+          return r;
+        });
+
+      if (updatedReferralsToPersist.length > 0) {
+        await Promise.all(updatedReferralsToPersist.map(item => referralRepository.update(item.id, item.updates)));
+      }
+
+      // 5. Delete main customer doc
       await customerRepository.delete(id);
-      setCustomers(prev => prev.filter(c => c.id !== id));
+
+      // 6. Update local store states
+      setCustomers(updatedCustomersState);
+      setReferrals(updatedReferralsState);
+
+      // 7. Record system audit log
+      await auditLogRepository.create({
+        timestamp: new Date().toISOString(),
+        user: currentUser?.name || 'System User',
+        role: currentUser?.role || 'Admin',
+        action: 'CUSTOMER_PURGED',
+        details: `Deleted customer ${nameVal || id} and purged linked delivery addresses, referral links, index entries, and cleared referral ID/name references.`,
+        status: 'success'
+      }).catch(logErr => console.warn('[deleteCustomer] Audit log write failed:', logErr));
+
     } catch (err: any) {
       setFirestoreError({
         hasError: true,
@@ -950,7 +1158,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         timestamp: new Date().toISOString()
       });
     }
-  }, []);
+  }, [customers, customerDeliveryAddresses, referrals, currentUser]);
 
   const addCustomerDeliveryAddress = useCallback(async (address: Omit<CustomerDeliveryAddress, 'id'>) => {
     try {
@@ -1613,6 +1821,262 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateDefaultFallbackRates = useCallback((rates: number[]) => setDefaultFallbackRates(rates), []);
   const recalculateAllMasterRecords = useCallback(async () => {}, []);
 
+  // Category picture upload (Firebase Storage + Firestore-backed metadata)
+  const uploadCategoryPicture = useCallback(async (categoryName: string, file: File) => {
+    const existing = categories.find(c => c.name.toLowerCase() === categoryName.toLowerCase());
+    try {
+      const saved = await categoryRepository.uploadCategoryImage(categoryName, file, existing?.id);
+      setCategories(prev => existing
+        ? prev.map(c => c.id === existing.id ? saved : c)
+        : [...prev, saved]);
+    } catch (err: any) {
+      setFirestoreError({
+        hasError: true,
+        message: err.message,
+        collectionName: 'product_categories',
+        operationType: existing ? 'update' : 'create',
+        timestamp: new Date().toISOString()
+      });
+      throw err;
+    }
+  }, [categories]);
+
+  // Category Master Persistence Handlers (writes directly to product_categories collection in violeafydb)
+  const createCategory = useCallback(async (catData: Omit<Category, 'id'>) => {
+    const newCatDoc: Category = {
+      ...catData,
+      id: `cat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      createdAt: new Date().toISOString(),
+    };
+    try {
+      await categoryRepository.create(newCatDoc);
+      setCategories(prev => [...prev, newCatDoc]);
+      if (!customCategories.some(c => c.toLowerCase() === newCatDoc.name.toLowerCase())) {
+        setCustomCategories(prev => [...prev, newCatDoc.name]);
+      }
+      return newCatDoc;
+    } catch (err: any) {
+      setFirestoreError({
+        hasError: true,
+        message: err.message,
+        collectionName: 'product_categories',
+        operationType: 'create',
+        timestamp: new Date().toISOString()
+      });
+      throw err;
+    }
+  }, [customCategories]);
+
+  const updateCategory = useCallback(async (id: string, updates: Partial<Category>) => {
+    try {
+      await categoryRepository.update(id, updates);
+      let updatedCatDoc: Category | null = null;
+      setCategories(prev => prev.map(c => {
+        if (c.id === id) {
+          updatedCatDoc = { ...c, ...updates, updatedAt: new Date().toISOString() };
+          return updatedCatDoc;
+        }
+        return c;
+      }));
+      return updatedCatDoc || ({ id, ...updates } as Category);
+    } catch (err: any) {
+      setFirestoreError({
+        hasError: true,
+        message: err.message,
+        collectionName: 'product_categories',
+        operationType: 'update',
+        timestamp: new Date().toISOString()
+      });
+      throw err;
+    }
+  }, []);
+
+  const deleteCategory = useCallback(async (id: string) => {
+    try {
+      await categoryRepository.delete(id);
+      setCategories(prev => prev.filter(c => c.id !== id));
+    } catch (err: any) {
+      setFirestoreError({
+        hasError: true,
+        message: err.message,
+        collectionName: 'product_categories',
+        operationType: 'delete',
+        timestamp: new Date().toISOString()
+      });
+      throw err;
+    }
+  }, []);
+
+  // Brand Master Persistence Handlers (writes directly to product_brands collection in violeafydb)
+  const createBrand = useCallback(async (brandData: Omit<Brand, 'id'>) => {
+    const newBrandDoc: Brand = {
+      ...brandData,
+      id: `brand_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      createdAt: new Date().toISOString(),
+    };
+    try {
+      await brandRepository.create(newBrandDoc);
+      setBrands(prev => [...prev, newBrandDoc]);
+      if (!customBrands.some(b => b.name.toLowerCase() === newBrandDoc.name.toLowerCase())) {
+        setCustomBrands(prev => [...prev, { name: newBrandDoc.name, owner: newBrandDoc.owner || 'Generic Owner' }]);
+      }
+      return newBrandDoc;
+    } catch (err: any) {
+      setFirestoreError({
+        hasError: true,
+        message: err.message,
+        collectionName: 'product_brands',
+        operationType: 'create',
+        timestamp: new Date().toISOString()
+      });
+      throw err;
+    }
+  }, [customBrands]);
+
+  const updateBrand = useCallback(async (id: string, updates: Partial<Brand>) => {
+    try {
+      await brandRepository.update(id, updates);
+      let updatedBrandDoc: Brand | null = null;
+      setBrands(prev => prev.map(b => {
+        if (b.id === id) {
+          updatedBrandDoc = { ...b, ...updates, updatedAt: new Date().toISOString() };
+          return updatedBrandDoc;
+        }
+        return b;
+      }));
+      return updatedBrandDoc || ({ id, ...updates } as Brand);
+    } catch (err: any) {
+      setFirestoreError({
+        hasError: true,
+        message: err.message,
+        collectionName: 'product_brands',
+        operationType: 'update',
+        timestamp: new Date().toISOString()
+      });
+      throw err;
+    }
+  }, []);
+
+  const deleteBrand = useCallback(async (id: string) => {
+    try {
+      await brandRepository.delete(id);
+      setBrands(prev => prev.filter(b => b.id !== id));
+    } catch (err: any) {
+      setFirestoreError({
+        hasError: true,
+        message: err.message,
+        collectionName: 'product_brands',
+        operationType: 'delete',
+        timestamp: new Date().toISOString()
+      });
+      throw err;
+    }
+  }, []);
+
+  const uploadBrandPicture = useCallback(async (brandName: string, file: File, owner?: string) => {
+    const existing = brands.find(b => b.name.toLowerCase() === brandName.toLowerCase());
+    try {
+      const saved = await brandRepository.uploadBrandImage(brandName, owner || existing?.owner || 'Generic Owner', file, existing?.id);
+      setBrands(prev => existing
+        ? prev.map(b => b.id === existing.id ? saved : b)
+        : [...prev, saved]);
+    } catch (err: any) {
+      setFirestoreError({
+        hasError: true,
+        message: err.message,
+        collectionName: 'product_brands',
+        operationType: existing ? 'update' : 'create',
+        timestamp: new Date().toISOString()
+      });
+      throw err;
+    }
+  }, [brands]);
+
+  // Brand Owner Master Persistence Handlers (writes directly to product_brand_owners collection in violeafydb)
+  const createBrandOwner = useCallback(async (ownerData: Omit<BrandOwner, 'id'>) => {
+    const newOwnerDoc: BrandOwner = {
+      ...ownerData,
+      id: `owner_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      createdAt: new Date().toISOString(),
+    };
+    try {
+      await brandOwnerRepository.create(newOwnerDoc);
+      setBrandOwners(prev => [...prev, newOwnerDoc]);
+      if (!customBrandOwners.some(o => o.toLowerCase() === newOwnerDoc.name.toLowerCase())) {
+        setCustomBrandOwners(prev => [...prev, newOwnerDoc.name]);
+      }
+      return newOwnerDoc;
+    } catch (err: any) {
+      setFirestoreError({
+        hasError: true,
+        message: err.message,
+        collectionName: 'product_brand_owners',
+        operationType: 'create',
+        timestamp: new Date().toISOString()
+      });
+      throw err;
+    }
+  }, [customBrandOwners]);
+
+  const updateBrandOwner = useCallback(async (id: string, updates: Partial<BrandOwner>) => {
+    try {
+      await brandOwnerRepository.update(id, updates);
+      let updatedOwnerDoc: BrandOwner | null = null;
+      setBrandOwners(prev => prev.map(o => {
+        if (o.id === id) {
+          updatedOwnerDoc = { ...o, ...updates, updatedAt: new Date().toISOString() };
+          return updatedOwnerDoc;
+        }
+        return o;
+      }));
+      return updatedOwnerDoc || ({ id, ...updates } as BrandOwner);
+    } catch (err: any) {
+      setFirestoreError({
+        hasError: true,
+        message: err.message,
+        collectionName: 'product_brand_owners',
+        operationType: 'update',
+        timestamp: new Date().toISOString()
+      });
+      throw err;
+    }
+  }, []);
+
+  const deleteBrandOwner = useCallback(async (id: string) => {
+    try {
+      await brandOwnerRepository.delete(id);
+      setBrandOwners(prev => prev.filter(o => o.id !== id));
+    } catch (err: any) {
+      setFirestoreError({
+        hasError: true,
+        message: err.message,
+        collectionName: 'product_brand_owners',
+        operationType: 'delete',
+        timestamp: new Date().toISOString()
+      });
+      throw err;
+    }
+  }, []);
+
+  const uploadBrandOwnerPicture = useCallback(async (ownerName: string, file: File) => {
+    const existing = brandOwners.find(o => o.name.toLowerCase() === ownerName.toLowerCase());
+    try {
+      const saved = await brandOwnerRepository.uploadBrandOwnerImage(ownerName, file, existing?.id);
+      setBrandOwners(prev => existing
+        ? prev.map(o => o.id === existing.id ? saved : o)
+        : [...prev, saved]);
+    } catch (err: any) {
+      setFirestoreError({
+        hasError: true,
+        message: err.message,
+        collectionName: 'product_brand_owners',
+        operationType: existing ? 'update' : 'create',
+        timestamp: new Date().toISOString()
+      });
+      throw err;
+    }
+  }, [brandOwners]);
+
   // Shopping Platform State Handlers
   const addToCart = useCallback((productId: string, quantity: number) => {
     setShoppingCart(prev => {
@@ -1769,6 +2233,33 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDeliveryCharges(prev => prev.map(d => d.id === id ? { ...d, ...updates } : d));
   }, []);
   const deleteDeliveryCharge = useCallback((id: string) => setDeliveryCharges(prev => prev.filter(d => d.id !== id)), []);
+
+  const addFormatInvoice = useCallback(async (invoice: Omit<FormatInvoice, 'id'>) => {
+    try {
+      const created = await formatInvoiceRepository.create(invoice);
+      setFormatInvoices(prev => [...prev, created]);
+    } catch (err: any) {
+      setFirestoreError({ hasError: true, message: err.message, collectionName: 'formatinvoice', operationType: 'create', timestamp: new Date().toISOString() });
+    }
+  }, []);
+
+  const updateFormatInvoice = useCallback(async (id: string, updates: Partial<FormatInvoice>) => {
+    try {
+      await formatInvoiceRepository.update(id, updates);
+      setFormatInvoices(prev => prev.map(invoice => invoice.id === id ? { ...invoice, ...updates } : invoice));
+    } catch (err: any) {
+      setFirestoreError({ hasError: true, message: err.message, collectionName: 'formatinvoice', operationType: 'update', timestamp: new Date().toISOString() });
+    }
+  }, []);
+
+  const setDefaultFormatInvoice = useCallback(async (id: string) => {
+    try {
+      await formatInvoiceRepository.setDefault(id);
+      setFormatInvoices(prev => prev.map(invoice => ({ ...invoice, defaultSelection: invoice.id === id })));
+    } catch (err: any) {
+      setFirestoreError({ hasError: true, message: err.message, collectionName: 'formatinvoice', operationType: 'update', timestamp: new Date().toISOString() });
+    }
+  }, []);
 
   const addPartnerLevel = useCallback(async (item: Omit<PartnerLevel, 'id' | 'created_at' | 'updated_at'>) => {
     const res = await fetch('/api/admin/partner-levels', {
@@ -1966,6 +2457,21 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     recalculateAllMasterRecords,
     customCategories,
     setCustomCategories,
+    categories,
+    uploadCategoryPicture,
+    createCategory,
+    updateCategory,
+    deleteCategory,
+    brands,
+    createBrand,
+    updateBrand,
+    deleteBrand,
+    uploadBrandPicture,
+    brandOwners,
+    createBrandOwner,
+    updateBrandOwner,
+    deleteBrandOwner,
+    uploadBrandOwnerPicture,
     customBrands,
     setCustomBrands,
     customBrandOwners,
@@ -2006,6 +2512,10 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addDeliveryCharge,
     updateDeliveryCharge,
     deleteDeliveryCharge,
+    formatInvoices,
+    addFormatInvoice,
+    updateFormatInvoice,
+    setDefaultFormatInvoice,
     firestoreError,
     dismissFirestoreError,
     reloadFirestoreData,

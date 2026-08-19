@@ -27,6 +27,11 @@ service firebase.storage {
         && request.resource.size <= 50 * 1024 * 1024;
     }
 
+    match /categories/{categoryId}/main.jpg {
+      allow read: if true;
+      allow write: if signedIn() && validImage();
+    }
+
     match /banners/{bannerId}/{fileName} {
       allow read: if true;
       allow write: if signedIn() && validImage();

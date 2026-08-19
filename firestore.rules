@@ -54,6 +54,11 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    // Product Categories Collection (name + picture metadata)
+    match /product_categories/{categoryId} {
+      allow read, write: if true;
+    }
+
     // Customers Collection
     match /customers/{customerId} {
       allow read, write: if true;

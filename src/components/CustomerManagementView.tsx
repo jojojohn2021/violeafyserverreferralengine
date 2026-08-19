@@ -48,6 +48,9 @@ export default function CustomerManagementView() {
   const [deliveryAddressForm, setDeliveryAddressForm] = useState({
     name: '', mobileNumber: '', addressLine: '', city: '', district: '', state: '', pincode: '', isDefault: true
   });
+  const deliveryAddressPincodeRef = React.useRef<HTMLInputElement>(null);
+  const [isDeliveryPincodeLoading, setIsDeliveryPincodeLoading] = useState(false);
+  const [pincodeErrorPopup, setPincodeErrorPopup] = useState<string | null>(null);
 
   // Auto-set the logged-in partner's name when form opens or user changes
   React.useEffect(() => {
@@ -451,25 +454,99 @@ export default function CustomerManagementView() {
       name: customer.name,
       mobileNumber: customer.mobileNumber,
       addressLine: '',
-      city: customer.district || '',
-      district: customer.district || '',
-      state: customer.state || '',
-      pincode: customer.pincode || '',
+      city: '',
+      district: '',
+      state: '',
+      pincode: '',
       isDefault: customerDeliveryAddresses.filter(address => address.mobileNumber === customer.mobileNumber || address.customerId === (customer.customerId || customer.id)).length === 0
     });
+    setPincodeErrorPopup(null);
+  };
+
+  const handleDeliveryPincodeBlur = async () => {
+    const pin = deliveryAddressForm.pincode.trim();
+    if (!pin) return;
+
+    if (pin.length !== 6) {
+      setPincodeErrorPopup("Invalid PIN code. PIN code must be exactly 6 digits.");
+      setDeliveryAddressForm(prev => ({ ...prev, district: '', state: '' }));
+      setTimeout(() => deliveryAddressPincodeRef.current?.focus(), 100);
+      return;
+    }
+
+    setIsDeliveryPincodeLoading(true);
+    try {
+      const response = await fetch(`https://api.postalpincode.in/pincode/${pin}`);
+      if (response.ok) {
+        const data = await response.json();
+        if (Array.isArray(data) && data[0]?.Status === 'Success' && data[0]?.PostOffice?.length > 0) {
+          const postOffice = data[0].PostOffice[0];
+          const apiState = postOffice.State || '';
+          const apiDistrict = postOffice.District || '';
+
+          const matchedState = INDIAN_STATES_LIST.find(st => 
+            st.toLowerCase().replace(/[^a-z]/g, '') === apiState.toLowerCase().replace(/[^a-z]/g, '') ||
+            st.toLowerCase() === apiState.toLowerCase()
+          ) || apiState;
+
+          const districtsList = INDIAN_STATES_AND_DISTRICTS[matchedState] || [];
+          const matchedDistrict = districtsList.find(dst => 
+            dst.toLowerCase().replace(/[^a-z]/g, '') === apiDistrict.toLowerCase().replace(/[^a-z]/g, '') ||
+            dst.toLowerCase() === apiDistrict.toLowerCase()
+          ) || apiDistrict;
+
+          setDeliveryAddressForm(prev => ({
+            ...prev,
+            district: matchedDistrict,
+            state: matchedState
+          }));
+        } else {
+          setPincodeErrorPopup("Invalid PIN code. State and district details could not be found.");
+          setDeliveryAddressForm(prev => ({ ...prev, district: '', state: '' }));
+          setTimeout(() => deliveryAddressPincodeRef.current?.focus(), 100);
+        }
+      } else {
+        setPincodeErrorPopup("Invalid PIN code or service unavailable. Please check the PIN code.");
+        setDeliveryAddressForm(prev => ({ ...prev, district: '', state: '' }));
+        setTimeout(() => deliveryAddressPincodeRef.current?.focus(), 100);
+      }
+    } catch (err) {
+      setPincodeErrorPopup("Error validating PIN code. Please enter a valid 6-digit PIN code.");
+      setDeliveryAddressForm(prev => ({ ...prev, district: '', state: '' }));
+      setTimeout(() => deliveryAddressPincodeRef.current?.focus(), 100);
+    } finally {
+      setIsDeliveryPincodeLoading(false);
+    }
   };
 
   const handleAddDeliveryAddress = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!addressManagerCustomer || !deliveryAddressForm.addressLine.trim()) return;
+    if (!addressManagerCustomer || !deliveryAddressForm.addressLine.trim() || !deliveryAddressForm.pincode.trim()) return;
+    if (deliveryAddressForm.pincode.trim().length !== 6) {
+      setPincodeErrorPopup("PIN code must be exactly 6 digits.");
+      setTimeout(() => deliveryAddressPincodeRef.current?.focus(), 100);
+      return;
+    }
     await addCustomerDeliveryAddress({
       ...deliveryAddressForm,
       customerId: addressManagerCustomer.customerId || addressManagerCustomer.id,
       name: deliveryAddressForm.name.trim(),
       mobileNumber: deliveryAddressForm.mobileNumber.trim(),
-      addressLine: deliveryAddressForm.addressLine.trim()
+      addressLine: deliveryAddressForm.addressLine.trim(),
+      city: deliveryAddressForm.city.trim(),
+      district: deliveryAddressForm.district.trim(),
+      state: deliveryAddressForm.state.trim(),
+      pincode: deliveryAddressForm.pincode.trim()
     });
-    setDeliveryAddressForm(prev => ({ ...prev, addressLine: '', isDefault: false }));
+    setDeliveryAddressForm(prev => ({
+      ...prev,
+      addressLine: '',
+      city: '',
+      district: '',
+      state: '',
+      pincode: '',
+      isDefault: false
+    }));
   };
 
   const handleStartEditing = (c: CustomerPerformance) => {
@@ -567,7 +644,7 @@ export default function CustomerManagementView() {
                 <div key={address.id} className="flex items-start justify-between gap-3 p-3 bg-[#141418] border border-slate-800 rounded-xl">
                   <div className="text-xs text-slate-300">
                     <div className="font-bold text-white">{address.name} {address.isDefault && <span className="text-emerald-400 text-[9px] uppercase ml-2">Default</span>}</div>
-                    <div className="mt-1">{address.addressLine}, {address.district}, {address.state} - {address.pincode}</div>
+                    <div className="mt-1">{address.addressLine}, {address.city ? `${address.city}, ` : ''}{address.district}, {address.state} - {address.pincode}</div>
                     <div className="text-slate-500 mt-1">{address.mobileNumber}</div>
                   </div>
                   <div className="flex gap-2 shrink-0">
@@ -578,15 +655,48 @@ export default function CustomerManagementView() {
               ))}
             </div>
             <form onSubmit={handleAddDeliveryAddress} className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-slate-800 pt-4">
-              <input value={deliveryAddressForm.name} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, name: e.target.value }))} placeholder="Recipient name" className="p-2.5 bg-[#141418] border border-slate-800 rounded-xl text-xs text-slate-200" />
-              <input value={deliveryAddressForm.mobileNumber} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, mobileNumber: e.target.value }))} placeholder="Mobile number" className="p-2.5 bg-[#141418] border border-slate-800 rounded-xl text-xs text-slate-200" />
+              <input value={deliveryAddressForm.name} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, name: e.target.value }))} placeholder="Recipient name" required className="p-2.5 bg-[#141418] border border-slate-800 rounded-xl text-xs text-slate-200" />
+              <input value={deliveryAddressForm.mobileNumber} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, mobileNumber: e.target.value }))} placeholder="Mobile number" required className="p-2.5 bg-[#141418] border border-slate-800 rounded-xl text-xs text-slate-200" />
               <input value={deliveryAddressForm.addressLine} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, addressLine: e.target.value }))} placeholder="Full delivery address" required className="sm:col-span-2 p-2.5 bg-[#141418] border border-slate-800 rounded-xl text-xs text-slate-200" />
-              <input value={deliveryAddressForm.district} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, district: e.target.value }))} placeholder="District / City" className="p-2.5 bg-[#141418] border border-slate-800 rounded-xl text-xs text-slate-200" />
-              <input value={deliveryAddressForm.state} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, state: e.target.value }))} placeholder="State" className="p-2.5 bg-[#141418] border border-slate-800 rounded-xl text-xs text-slate-200" />
-              <input value={deliveryAddressForm.pincode} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, pincode: e.target.value.replace(/\D/g, '') }))} placeholder="PIN code" maxLength={6} className="p-2.5 bg-[#141418] border border-slate-800 rounded-xl text-xs text-slate-200" />
-              <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={deliveryAddressForm.isDefault} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, isDefault: e.target.checked }))} /> Set as default address</label>
+              <input value={deliveryAddressForm.city} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, city: e.target.value }))} placeholder="City" className="sm:col-span-2 p-2.5 bg-[#141418] border border-slate-800 rounded-xl text-xs text-slate-200" />
+              <div className="sm:col-span-2 relative">
+                <input
+                  ref={deliveryAddressPincodeRef}
+                  value={deliveryAddressForm.pincode}
+                  onChange={e => setDeliveryAddressForm(prev => ({ ...prev, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) }))}
+                  onBlur={handleDeliveryPincodeBlur}
+                  placeholder="PIN code (6 digits)"
+                  required
+                  maxLength={6}
+                  className="w-full p-2.5 bg-[#141418] border border-slate-800 rounded-xl text-xs text-slate-200"
+                />
+                {isDeliveryPincodeLoading && (
+                  <span className="absolute right-3 top-2.5 text-[10px] text-indigo-400 animate-pulse">Checking PIN...</span>
+                )}
+              </div>
+              <input value={deliveryAddressForm.district} placeholder="District" disabled readOnly className="p-2.5 bg-[#0d0d10] border border-slate-800/80 rounded-xl text-xs text-slate-400 cursor-not-allowed opacity-75" />
+              <input value={deliveryAddressForm.state} placeholder="State" disabled readOnly className="p-2.5 bg-[#0d0d10] border border-slate-800/80 rounded-xl text-xs text-slate-400 cursor-not-allowed opacity-75" />
+              <label className="flex items-center gap-2 text-xs text-slate-300 sm:col-span-2"><input type="checkbox" checked={deliveryAddressForm.isDefault} onChange={e => setDeliveryAddressForm(prev => ({ ...prev, isDefault: e.target.checked }))} /> Set as default address</label>
               <button type="submit" className="sm:col-span-2 justify-self-end px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold">Add Delivery Address</button>
             </form>
+          </div>
+        </div>
+      )}
+      {pincodeErrorPopup && (
+        <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#18181c] border border-rose-800/80 rounded-2xl p-5 max-w-sm w-full space-y-3 shadow-2xl text-center">
+            <div className="text-rose-500 font-bold text-sm">PIN Code Error</div>
+            <p className="text-xs text-slate-300">{pincodeErrorPopup}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setPincodeErrorPopup(null);
+                setTimeout(() => deliveryAddressPincodeRef.current?.focus(), 50);
+              }}
+              className="w-full py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold"
+            >
+              OK
+            </button>
           </div>
         </div>
       )}
@@ -610,8 +720,12 @@ export default function CustomerManagementView() {
                     Company: <strong className="text-slate-300">{customerToDelete.company}</strong>
                   </p>
                 )}
-                <div className="bg-rose-950/20 border border-slate-800/80 rounded-xl p-3 text-[10px] text-rose-300 leading-normal">
-                  ⚠️ This will permanently remove their records from the core client ledger. This action cannot be undone.
+                <div className="bg-rose-950/20 border border-slate-800/80 rounded-xl p-3 text-[10px] text-rose-300 leading-normal space-y-1">
+                  <div>⚠️ <strong>Cascading Profile & Linked Records Purge:</strong></div>
+                  <div>• Linked <strong>index table</strong> entries will be deleted.</div>
+                  <div>• Linked <strong>delivery address table</strong> records will be deleted.</div>
+                  <div>• Linked <strong>referral link table</strong> records will be deleted.</div>
+                  <div>• Associated referral ID & referral name references in downlines will be cleared (emptied).</div>
                 </div>
               </div>
             </div>
@@ -625,9 +739,10 @@ export default function CustomerManagementView() {
                 Cancel
               </button>
               <button
-                onClick={() => {
-                  deleteCustomer(customerToDelete.id);
+                onClick={async () => {
+                  const targetId = customerToDelete.id;
                   setCustomerToDelete(null);
+                  await deleteCustomer(targetId);
                 }}
                 type="button"
                 className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5"

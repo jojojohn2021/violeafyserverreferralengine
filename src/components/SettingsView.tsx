@@ -3,6 +3,7 @@ import { useCRM } from '../store';
 import { PaymentTransaction, Coupon, DeliveryCharge } from '../types';
 import BrandCustomizer from './BrandCustomizer';
 import PaymentGatewaySettings from './PaymentGatewaySettings';
+import FormatInvoiceSettings from './FormatInvoiceSettings';
 import { 
   Settings, Shield, RefreshCw, Search, Info, 
   CheckCircle, XCircle, AlertTriangle, FileText, Gift, Calendar, DollarSign,
@@ -31,7 +32,7 @@ export default function SettingsView() {
     deleteDeliveryCharge
   } = useCRM();
 
-  const [activeTab, setActiveTab] = useState<'gateways' | 'brand' | 'transactions' | 'refunds' | 'coupons' | 'returns' | 'delivery_charges'>('gateways');
+  const [activeTab, setActiveTab] = useState<'gateways' | 'brand' | 'transactions' | 'refunds' | 'coupons' | 'returns' | 'delivery_charges' | 'format_invoice'>('gateways');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTx, setSelectedTx] = useState<PaymentTransaction | null>(null);
   const [selectedTxTab, setSelectedTxTab] = useState<'info' | 'timeline' | 'audit'>('info');
@@ -452,13 +453,26 @@ export default function SettingsView() {
           <MapPin className="w-3.5 h-3.5" />
           Delivery Charges ({(deliveryCharges || []).length})
         </button>
+
+        <button
+          onClick={() => setActiveTab('format_invoice')}
+          className={`px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 ${
+            activeTab === 'format_invoice'
+              ? 'bg-indigo-600 text-white shadow-lg'
+              : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+          }`}
+          id="tab-settings-format-invoice"
+        >
+          <FileText className="w-3.5 h-3.5" />
+          Invoice Formats
+        </button>
       </div>
 
       {/* Main Content Grid */}
-      <div className={(activeTab === 'brand' || activeTab === 'gateways' || activeTab === 'delivery_charges') ? "w-full" : "grid grid-cols-1 lg:grid-cols-3 gap-6"}>
+      <div className={(activeTab === 'brand' || activeTab === 'gateways' || activeTab === 'delivery_charges' || activeTab === 'format_invoice') ? "w-full" : "grid grid-cols-1 lg:grid-cols-3 gap-6"}>
         
         {/* LEFT/MAIN COLUMN */}
-        <div className={(activeTab === 'brand' || activeTab === 'gateways' || activeTab === 'delivery_charges') ? "w-full" : "lg:col-span-2 space-y-6"}>
+        <div className={(activeTab === 'brand' || activeTab === 'gateways' || activeTab === 'delivery_charges' || activeTab === 'format_invoice') ? "w-full" : "lg:col-span-2 space-y-6"}>
 
           {/* TAB: PAYU GATEWAY CONFIGURATION */}
           {activeTab === 'gateways' && (
@@ -468,6 +482,10 @@ export default function SettingsView() {
           {/* TAB: BRAND STYLE CUSTOMIZER */}
           {activeTab === 'brand' && (
             <BrandCustomizer />
+          )}
+
+          {activeTab === 'format_invoice' && (
+            <FormatInvoiceSettings />
           )}
 
           {/* TAB: AUDIT LEDGER */}

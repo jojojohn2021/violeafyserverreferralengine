@@ -18,14 +18,15 @@ import InfluencerMarketingView from './components/InfluencerMarketingView';
 import ShoppingPlatformView from './components/ShoppingPlatformView';
 import SettingsView from './components/SettingsView';
 import FirestoreErrorBanner from './components/FirestoreErrorBanner';
+import { OrderOperationsView } from './components/OrderOperationsView';
 
 import { 
   BarChart3, Users, Briefcase, Calendar, TrendingUp, MessageSquare, 
   ShieldCheck, LayoutDashboard, Menu, X, HelpCircle, ShieldAlert, UserCheck, Gift,
-  LogOut, Receipt, Coins, Layout, Sparkles, ShoppingBag, Settings, Loader2
+  LogOut, Receipt, Coins, Layout, Sparkles, ShoppingBag, Settings, Loader2, PackageCheck
 } from 'lucide-react';
 
-type ModuleTab = 'dashboard' | 'customers' | 'sales_orders' | 'schedules' | 'performance' | 'whatsapp' | 'security' | 'referrals' | 'users' | 'influencer_marketing' | 'shopping' | 'settings';
+type ModuleTab = 'dashboard' | 'customers' | 'sales_orders' | 'order_operations' | 'schedules' | 'performance' | 'whatsapp' | 'security' | 'referrals' | 'users' | 'influencer_marketing' | 'shopping' | 'settings';
 
 function CRMAppShell() {
   const { 
@@ -93,6 +94,7 @@ function CRMAppShell() {
     { id: 'settings', name: 'Settings', icon: Settings, moduleCheck: 'Dashboard' },
     { id: 'referrals', name: 'Dashboard', icon: Gift, moduleCheck: 'Referral Hub' },
     { id: 'sales_orders', name: 'Invoices', icon: Receipt, moduleCheck: 'Sales Orders' },
+    { id: 'order_operations', name: 'Order Operations', icon: PackageCheck, moduleCheck: 'Sales Orders' },
     { id: 'customers', name: 'Customer Directory', icon: UserCheck, moduleCheck: 'Customer Directory' },
     { id: 'schedules', name: 'Task & Calendar Sync', icon: Calendar, moduleCheck: 'Tasks & Calendar' },
     { id: 'performance', name: 'Products Settings', icon: TrendingUp, moduleCheck: 'Products & Clients' },
@@ -219,6 +221,7 @@ function CRMAppShell() {
               {activeTab === 'customers' && <CustomerManagementView />}
               {activeTab === 'referrals' && <ReferralPartnerHubView />}
               {activeTab === 'sales_orders' && <SalesOrdersView />}
+              {activeTab === 'order_operations' && <OrderOperationsView />}
               {activeTab === 'schedules' && <TasksCalendarView />}
               {activeTab === 'performance' && <PerformanceTrackingView />}
               {activeTab === 'whatsapp' && <WhatsAppIntegrationView />}

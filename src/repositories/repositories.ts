@@ -1,5 +1,5 @@
 import { BaseRepository } from './baseRepository';
-import { uploadFileToStorage } from '../utils/storageUpload';
+import { uploadFileToStorage, uploadCategoryImage, uploadBrandImage, uploadBrandOwnerImage } from '../utils/storageUpload';
 import { 
   User, 
   ProductPerformance, 
@@ -25,7 +25,11 @@ import {
   CustomerDeliveryAddress,
   PartnerLevel,
   CommissionRule,
-  CommissionTransaction
+  CommissionTransaction,
+  FormatInvoice,
+  Category,
+  Brand,
+  BrandOwner
 } from '../types';
 
 export class UserRepository extends BaseRepository<User> {
@@ -192,6 +196,112 @@ export class CommissionTransactionRepository extends BaseRepository<CommissionTr
     super('commission_transactions');
   }
 }
+
+export class CustomerIndexRepository extends BaseRepository<any> {
+  constructor() {
+    super('customer_indexes');
+  }
+}
+
+export class ReferralLinkRepository extends BaseRepository<any> {
+  constructor() {
+    super('referral_links');
+  }
+}
+
+export class FormatInvoiceRepository extends BaseRepository<FormatInvoice> {
+  constructor() {
+    super('formatinvoice');
+  }
+
+  async setDefault(id: string): Promise<void> {
+    if (!id) throw new Error('Invalid format invoice ID provided.');
+    const records = await this.getAll();
+    if (!records.some(record => record.id === id)) {
+      throw new Error(`Format invoice '${id}' was not found.`);
+    }
+    await Promise.all(records.map(record => this.update(record.id, {
+      defaultSelection: record.id === id
+    })));
+  }
+}
+
+export class CategoryRepository extends BaseRepository<Category> {
+  constructor() {
+    super('product_categories');
+  }
+
+  async uploadCategoryImage(name: string, file: File, existingId?: string): Promise<Category> {
+    const id = existingId || `cat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const uploaded = await uploadCategoryImage(file, id);
+    const data: Category = {
+      id,
+      name,
+      imageUrl: uploaded.downloadUrl,
+      storagePath: uploaded.storagePath,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    if (existingId) {
+      await this.update(id, data);
+    } else {
+      await this.create(data);
+    }
+    return data;
+  }
+}
+
+export class BrandRepository extends BaseRepository<Brand> {
+  constructor() {
+    super('product_brands');
+  }
+
+  async uploadBrandImage(name: string, owner: string, file: File, existingId?: string): Promise<Brand> {
+    const id = existingId || `brand_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const uploaded = await uploadBrandImage(file, id);
+    const data: Brand = {
+      id,
+      name,
+      owner,
+      imageUrl: uploaded.downloadUrl,
+      storagePath: uploaded.storagePath,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    if (existingId) {
+      await this.update(id, data);
+    } else {
+      await this.create(data);
+    }
+    return data;
+  }
+}
+
+export class BrandOwnerRepository extends BaseRepository<BrandOwner> {
+  constructor() {
+    super('product_brand_owners');
+  }
+
+  async uploadBrandOwnerImage(name: string, file: File, existingId?: string): Promise<BrandOwner> {
+    const id = existingId || `owner_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const uploaded = await uploadBrandOwnerImage(file, id);
+    const data: BrandOwner = {
+      id,
+      name,
+      imageUrl: uploaded.downloadUrl,
+      storagePath: uploaded.storagePath,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    if (existingId) {
+      await this.update(id, data);
+    } else {
+      await this.create(data);
+    }
+    return data;
+  }
+}
+
 export const userRepository = new UserRepository();
 export const productRepository = new ProductRepository();
 export const shoppingRepository = new ShoppingRepository();
@@ -218,4 +328,11 @@ export const paymentGatewaySettingRepository = new PaymentGatewaySettingReposito
 export const partnerLevelRepository = new PartnerLevelRepository();
 export const commissionRuleRepository = new CommissionRuleRepository();
 export const commissionTransactionRepository = new CommissionTransactionRepository();
+export const customerIndexRepository = new CustomerIndexRepository();
+export const referralLinkRepository = new ReferralLinkRepository();
+export const formatInvoiceRepository = new FormatInvoiceRepository();
+export const categoryRepository = new CategoryRepository();
+export const brandRepository = new BrandRepository();
+export const brandOwnerRepository = new BrandOwnerRepository();
+
 

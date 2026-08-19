@@ -12,6 +12,7 @@ import {
   processOrderCommissionsAuthoritative,
   refundOrderCommissionsAuthoritative,
 } from "./src/services/commissionEngine";
+import { OperationsService } from "./src/services/operationsService";
 
 dotenv.config();
 
@@ -22,7 +23,7 @@ app.use(express.urlencoded({ limit: "50mb", extended: true }));
 // Multer setup for multipart/form-data uploads (in-memory)
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
 
-const allowedUploadRoots = ['products/', 'banners/', 'attachments/', 'users/', 'reviews/'];
+const allowedUploadRoots = ['products/', 'banners/', 'attachments/', 'users/', 'reviews/', 'categories/'];
 const allowedImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
 async function requireAuthenticatedRequest(req: express.Request, res: express.Response, next: express.NextFunction) {
@@ -122,6 +123,16 @@ const memoryCollections = [
   "payment_gateway_settings",
   "delivery_charges",
   "role_permissions",
+  "formatinvoice",
+  "product_categories",
+  "order_fulfilment",
+  "order_packing",
+  "order_shipments",
+  "order_delivery",
+  "order_returns",
+  "order_operation_history",
+  "order_brand_assignments",
+  "payment_reminders",
 ];
 
 const inMemoryDb: Record<string, any[]> = {};
@@ -171,13 +182,28 @@ async function getCollectionDocs(collection: string): Promise<any[]> {
   throw new Error(`Failed to read collection ${collection}: ${dbError || "Firestore connection unavailable"}`);
 }
 
+function sanitizeFirestorePayload(obj: any): any {
+  if (obj === null || obj === undefined) return null;
+  if (Array.isArray(obj)) return obj.map(sanitizeFirestorePayload);
+  if (typeof obj === 'object') {
+    const clean: Record<string, any> = {};
+    for (const [key, val] of Object.entries(obj)) {
+      if (val !== undefined) {
+        clean[key] = sanitizeFirestorePayload(val);
+      }
+    }
+    return clean;
+  }
+  return obj;
+}
+
 async function saveCollectionDoc(collection: string, item: any): Promise<void> {
   assertNoLegacyMedia(item);
   const id = String(item.id || item._id || Date.now());
 
   if (adminDb) {
     try {
-      const payload = { ...item };
+      const payload = sanitizeFirestorePayload({ ...item });
       delete payload.id;
       delete payload._id;
       await adminDb.collection(collection).doc(id).set(payload, { merge: true });
@@ -191,7 +217,7 @@ async function saveCollectionDoc(collection: string, item: any): Promise<void> {
   if (allowMemoryFallback) {
     console.warn(`[VIO-FIRESTORE] Memory fallback write for collection ${collection}`);
     const list = inMemoryDb[collection] || [];
-    const payload = { ...item, id };
+    const payload = sanitizeFirestorePayload({ ...item, id });
     const index = list.findIndex((entry) => String(entry.id) === id);
     if (index >= 0) list[index] = payload; else list.unshift(payload);
     inMemoryDb[collection] = list;
@@ -326,6 +352,80 @@ app.get("/api/db-verify", async (req, res) => {
   }
 
   return res.json({ connected: false, database: dbId, mode: "Disconnected", error: dbError, requiredCollections });
+});
+
+async function setDefaultFormatInvoice(id: string): Promise<void> {
+  if (adminDb) {
+    await adminDb.runTransaction(async transaction => {
+      const snapshot = await transaction.get(adminDb.collection("formatinvoice"));
+      if (!snapshot.docs.some(document => document.id === id)) {
+        throw new Error(`Format invoice '${id}' was not found.`);
+      }
+      snapshot.docs.forEach(document => {
+        transaction.update(document.ref, { defaultSelection: document.id === id });
+      });
+    });
+    return;
+  }
+
+  if (!allowMemoryFallback) throw new Error("Firestore connection unavailable");
+  const records = inMemoryDb.formatinvoice || [];
+  if (!records.some(record => String(record.id) === id)) throw new Error(`Format invoice '${id}' was not found.`);
+  inMemoryDb.formatinvoice = records.map(record => ({ ...record, defaultSelection: String(record.id) === id }));
+}
+
+app.get("/api/formatinvoice", async (req, res) => {
+  try {
+    return res.json({ success: true, docs: await getCollectionDocs("formatinvoice") });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to fetch invoice formats" });
+  }
+});
+
+app.get("/api/formatinvoice/default", async (req, res) => {
+  try {
+    const doc = (await getCollectionDocs("formatinvoice")).find(record => record.defaultSelection === true);
+    return res.json({ success: true, doc: doc || null });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to fetch default invoice format" });
+  }
+});
+
+app.post("/api/formatinvoice", async (req, res) => {
+  try {
+    const body = req.body || {};
+    if (!String(body.companyName || '').trim() || !String(body.addressess || '').trim()) {
+      return res.status(400).json({ error: "companyName and addressess are required" });
+    }
+    const item = { ...body, id: String(body.id || `format_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`), defaultSelection: body.defaultSelection === true };
+    await saveCollectionDoc("formatinvoice", item);
+    if (item.defaultSelection) await setDefaultFormatInvoice(item.id);
+    return res.json({ success: true, item });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to create invoice format" });
+  }
+});
+
+app.patch("/api/formatinvoice/:id", async (req, res) => {
+  try {
+    const id = String(req.params.id);
+    await saveCollectionDoc("formatinvoice", { ...req.body, id });
+    if (req.body?.defaultSelection === true) await setDefaultFormatInvoice(id);
+    const item = (await getCollectionDocs("formatinvoice")).find(record => String(record.id) === id);
+    return res.json({ success: true, item });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to update invoice format" });
+  }
+});
+
+app.put("/api/formatinvoice/:id/default", async (req, res) => {
+  try {
+    await setDefaultFormatInvoice(String(req.params.id));
+    const item = (await getCollectionDocs("formatinvoice")).find(record => String(record.id) === String(req.params.id));
+    return res.json({ success: true, item });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to set default invoice format" });
+  }
 });
 
 app.get("/api/db/:col", async (req, res) => {
@@ -1155,6 +1255,736 @@ app.post("/api/admin/commission-transactions/recalculate", async (req, res) => {
   }
 });
 
+// --- ORDER OPERATIONS & FULFILMENT API MODULE ---
+const operationsService = new OperationsService({
+  getCollectionDocs,
+  saveCollectionDoc,
+  deleteCollectionDoc,
+});
+
+// Helper for extracting Idempotency-Key
+function getIdempotencyKey(req: express.Request): string | undefined {
+  const key = req.headers["idempotency-key"] || req.headers["x-idempotency-key"];
+  return typeof key === "string" ? key : Array.isArray(key) ? key[0] : undefined;
+}
+
+// 1. GET /api/operations/orders & /api/v1/operations/orders
+const handleGetOperationsOrders = async (req: express.Request, res: express.Response) => {
+  try {
+    const { paymentStatus, deliveryStatus, fulfilmentStatus, search, limit } = req.query;
+    const orders = await operationsService.listOrders({
+      paymentStatus: paymentStatus ? String(paymentStatus) : undefined,
+      deliveryStatus: deliveryStatus ? String(deliveryStatus) : undefined,
+      fulfilmentStatus: fulfilmentStatus ? String(fulfilmentStatus) : undefined,
+      search: search ? String(search) : undefined,
+      limit: limit ? parseInt(String(limit), 10) : undefined,
+    });
+    return res.json({ success: true, count: orders.length, orders });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to retrieve operations orders" });
+  }
+};
+app.get("/api/operations/orders", handleGetOperationsOrders);
+app.get("/api/v1/operations/orders", handleGetOperationsOrders);
+
+// 2. GET /api/operations/packing/orders & /api/v1/operations/packing/orders
+const handleGetPackingOrders = async (req: express.Request, res: express.Response) => {
+  try {
+    const orders = await operationsService.listOrders();
+    const packingOrders = orders.filter(o => o.fulfilmentStatus === 'NOT_STARTED' || o.fulfilmentStatus === 'PACKING');
+    return res.json({ success: true, count: packingOrders.length, orders: packingOrders });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to retrieve packing orders" });
+  }
+};
+app.get("/api/operations/packing/orders", handleGetPackingOrders);
+app.get("/api/v1/operations/packing/orders", handleGetPackingOrders);
+
+// 3. GET /api/operations/dispatch/orders & /api/v1/operations/dispatch/orders
+const handleGetDispatchOrders = async (req: express.Request, res: express.Response) => {
+  try {
+    const orders = await operationsService.listOrders();
+    const dispatchOrders = orders.filter(o => o.fulfilmentStatus === 'PACKED' || o.fulfilmentStatus === 'READY_FOR_DISPATCH');
+    return res.json({ success: true, count: dispatchOrders.length, orders: dispatchOrders });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to retrieve dispatch orders" });
+  }
+};
+app.get("/api/operations/dispatch/orders", handleGetDispatchOrders);
+app.get("/api/v1/operations/dispatch/orders", handleGetDispatchOrders);
+
+// 4. GET /api/operations/delivery/orders & /api/v1/operations/delivery/orders
+const handleGetDeliveryOrders = async (req: express.Request, res: express.Response) => {
+  try {
+    const orders = await operationsService.listOrders();
+    const deliveryOrders = orders.filter(o => o.fulfilmentStatus === 'DISPATCHED' || o.fulfilmentStatus === 'IN_TRANSIT' || o.fulfilmentStatus === 'OUT_FOR_DELIVERY');
+    return res.json({ success: true, count: deliveryOrders.length, orders: deliveryOrders });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to retrieve delivery orders" });
+  }
+};
+app.get("/api/operations/delivery/orders", handleGetDeliveryOrders);
+app.get("/api/v1/operations/delivery/orders", handleGetDeliveryOrders);
+
+// 5. GET /api/operations/returns & /api/v1/operations/returns
+const handleGetReturns = async (req: express.Request, res: express.Response) => {
+  try {
+    const returns = await getCollectionDocs("order_returns");
+    return res.json({ success: true, count: returns.length, returns });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to retrieve returns" });
+  }
+};
+app.get("/api/operations/returns", handleGetReturns);
+app.get("/api/v1/operations/returns", handleGetReturns);
+
+// 6. GET /api/operations/orders/:orderId & /api/v1/operations/orders/:orderId
+const handleGetOrderDetails = async (req: express.Request, res: express.Response) => {
+  try {
+    const details = await operationsService.getOrderDetails(req.params.orderId);
+    return res.json({ success: true, ...details });
+  } catch (error: any) {
+    const statusCode = error?.message?.includes("not found") ? 404 : 500;
+    return res.status(statusCode).json({ error: error?.message || "Failed to retrieve order details" });
+  }
+};
+app.get("/api/operations/orders/:orderId", handleGetOrderDetails);
+app.get("/api/v1/operations/orders/:orderId", handleGetOrderDetails);
+
+// 7. GET /api/operations/orders/:orderId/timeline & /api/v1/operations/orders/:orderId/timeline
+const handleGetOrderTimeline = async (req: express.Request, res: express.Response) => {
+  try {
+    const timeline = await operationsService.getOrderTimeline(req.params.orderId);
+    return res.json({ success: true, count: timeline.length, timeline });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to retrieve order timeline" });
+  }
+};
+app.get("/api/operations/orders/:orderId/timeline", handleGetOrderTimeline);
+app.get("/api/v1/operations/orders/:orderId/timeline", handleGetOrderTimeline);
+
+// POST /api/operations/orders/:orderId/status & /api/v1/...
+const handleUpdateStatus = async (req: express.Request, res: express.Response) => {
+  try {
+    const { status, updatedBy, notes } = req.body || {};
+    if (!status) return res.status(400).json({ error: "status parameter is required" });
+    const fulfilment = await operationsService.updateStatusDirectly(req.params.orderId, status, updatedBy, notes, getIdempotencyKey(req));
+    return res.json({ success: true, fulfilment });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to update status" });
+  }
+};
+app.post("/api/operations/orders/:orderId/status", handleUpdateStatus);
+app.post("/api/v1/operations/orders/:orderId/status", handleUpdateStatus);
+
+// 8. POST /api/operations/orders/:orderId/packing/start & /api/v1/...
+const handleStartPacking = async (req: express.Request, res: express.Response) => {
+  try {
+    const { packerId } = req.body || {};
+    const packing = await operationsService.startPacking(req.params.orderId, packerId, getIdempotencyKey(req));
+    return res.json({ success: true, packing });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to start packing" });
+  }
+};
+app.post("/api/operations/orders/:orderId/packing/start", handleStartPacking);
+app.post("/api/v1/operations/orders/:orderId/packing/start", handleStartPacking);
+
+// 9. POST /api/operations/orders/:orderId/packing/complete & /api/v1/...
+const handleCompletePacking = async (req: express.Request, res: express.Response) => {
+  try {
+    const { packerId, notes } = req.body || {};
+    const packing = await operationsService.completePacking(req.params.orderId, packerId, notes, getIdempotencyKey(req));
+    return res.json({ success: true, packing });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to complete packing" });
+  }
+};
+app.post("/api/operations/orders/:orderId/packing/complete", handleCompletePacking);
+app.post("/api/v1/operations/orders/:orderId/packing/complete", handleCompletePacking);
+
+// 10. POST /api/operations/orders/:orderId/brand-owner & /api/v1/...
+const handleAssignBrandOwner = async (req: express.Request, res: express.Response) => {
+  try {
+    const { assignments, assignedBy } = req.body || {};
+    if (!Array.isArray(assignments) || assignments.length === 0) {
+      return res.status(400).json({ error: "assignments array is required" });
+    }
+    const result = await operationsService.assignBrandOwners(req.params.orderId, assignments, assignedBy, getIdempotencyKey(req));
+    return res.json({ success: true, brandAssignments: result });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to assign brand owners" });
+  }
+};
+app.post("/api/operations/orders/:orderId/brand-owner", handleAssignBrandOwner);
+app.post("/api/v1/operations/orders/:orderId/brand-owner", handleAssignBrandOwner);
+
+// 11. POST /api/operations/orders/:orderId/shipment & /api/v1/...
+const handleCreateShipment = async (req: express.Request, res: express.Response) => {
+  try {
+    const { courierAgency, trackingNumber, expectedDeliveryDate, packageCount, weightKg, baseCharge, handlingCharge, additionalCharge, otherCharge, createdBy } = req.body || {};
+    if (!courierAgency || !trackingNumber) {
+      return res.status(400).json({ error: "courierAgency and trackingNumber are required" });
+    }
+    const shipment = await operationsService.createShipment(
+      req.params.orderId,
+      { courierAgency, trackingNumber, expectedDeliveryDate, packageCount, weightKg, baseCharge, handlingCharge, additionalCharge, otherCharge },
+      createdBy,
+      getIdempotencyKey(req)
+    );
+    return res.json({ success: true, shipment });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to create shipment" });
+  }
+};
+app.post("/api/operations/orders/:orderId/shipment", handleCreateShipment);
+app.post("/api/v1/operations/orders/:orderId/shipment", handleCreateShipment);
+
+// 12. POST /api/operations/shipments/:shipmentId/dispatch & /api/v1/...
+const handleDispatchShipment = async (req: express.Request, res: express.Response) => {
+  try {
+    const { dispatchedBy } = req.body || {};
+    const shipment = await operationsService.dispatchShipment(req.params.shipmentId, dispatchedBy, getIdempotencyKey(req));
+    return res.json({ success: true, shipment });
+  } catch (error: any) {
+    const status = error?.message === "SHIPMENT_ALREADY_DISPATCHED" ? 409 : 400;
+    return res.status(status).json({ error: error?.message || "Failed to dispatch shipment" });
+  }
+};
+app.post("/api/operations/shipments/:shipmentId/dispatch", handleDispatchShipment);
+app.post("/api/v1/operations/shipments/:shipmentId/dispatch", handleDispatchShipment);
+
+// 13. POST /api/operations/shipments/:shipmentId/delivery & /api/v1/...
+const handleRecordDelivery = async (req: express.Request, res: express.Response) => {
+  try {
+    const { deliveryDate, deliveryTime, recipientName, remarks, proofOfDeliveryUrl, recordedBy } = req.body || {};
+    if (!recipientName) {
+      return res.status(400).json({ error: "recipientName is required" });
+    }
+    const delivery = await operationsService.recordDelivery(
+      req.params.shipmentId,
+      { deliveryDate, deliveryTime, recipientName, remarks, proofOfDeliveryUrl },
+      recordedBy,
+      getIdempotencyKey(req)
+    );
+    return res.json({ success: true, delivery });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to record delivery" });
+  }
+};
+app.post("/api/operations/shipments/:shipmentId/delivery", handleRecordDelivery);
+app.post("/api/v1/operations/shipments/:shipmentId/delivery", handleRecordDelivery);
+app.post("/api/operations/orders/:orderId/delivery", handleRecordDelivery);
+app.post("/api/v1/operations/orders/:orderId/delivery", handleRecordDelivery);
+
+// 14. POST /api/operations/orders/:orderId/returns & /api/v1/...
+const handleCreateReturn = async (req: express.Request, res: express.Response) => {
+  try {
+    const { items, reason, notes, requestedBy } = req.body || {};
+    const returnRecord = await operationsService.createReturn(
+      req.params.orderId,
+      { items, reason, notes },
+      requestedBy,
+      getIdempotencyKey(req)
+    );
+    return res.json({ success: true, returnRecord });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to create return request" });
+  }
+};
+app.post("/api/operations/orders/:orderId/returns", handleCreateReturn);
+app.post("/api/v1/operations/orders/:orderId/returns", handleCreateReturn);
+
+// 15. POST /api/operations/returns/:returnId/reverse-shipment & /api/v1/...
+const handleCreateReverseShipment = async (req: express.Request, res: express.Response) => {
+  try {
+    const { trackingNumber, courierAgency, shippedDate, expectedArrivalDate, remarks, createdBy } = req.body || {};
+    if (!trackingNumber || !courierAgency) {
+      return res.status(400).json({ error: "trackingNumber and courierAgency are required" });
+    }
+    const returnRecord = await operationsService.createReverseShipment(
+      req.params.returnId,
+      { trackingNumber, courierAgency, shippedDate, expectedArrivalDate, remarks },
+      createdBy,
+      getIdempotencyKey(req)
+    );
+    return res.json({ success: true, returnRecord });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to create reverse shipment" });
+  }
+};
+app.post("/api/operations/returns/:returnId/reverse-shipment", handleCreateReverseShipment);
+app.post("/api/v1/operations/returns/:returnId/reverse-shipment", handleCreateReverseShipment);
+
+// 16. POST /api/operations/returns/:returnId/received & /api/v1/...
+const handleConfirmReturnReceived = async (req: express.Request, res: express.Response) => {
+  try {
+    const { receivedBy } = req.body || {};
+    const returnRecord = await operationsService.confirmReturnReceived(req.params.returnId, receivedBy, getIdempotencyKey(req));
+    return res.json({ success: true, returnRecord });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to confirm return received" });
+  }
+};
+app.post("/api/operations/returns/:returnId/received", handleConfirmReturnReceived);
+app.post("/api/v1/operations/returns/:returnId/received", handleConfirmReturnReceived);
+
+// 17. POST /api/operations/returns/:returnId/resolve & /api/v1/...
+const handleResolveReturn = async (req: express.Request, res: express.Response) => {
+  try {
+    const { resolution, notes, resolvedBy } = req.body || {};
+    if (!resolution || !['REFUND', 'REPLACEMENT', 'REJECTED'].includes(resolution)) {
+      return res.status(400).json({ error: "valid resolution ('REFUND', 'REPLACEMENT', 'REJECTED') is required" });
+    }
+    const returnRecord = await operationsService.resolveReturn(req.params.returnId, resolution, notes, resolvedBy, getIdempotencyKey(req));
+    return res.json({ success: true, returnRecord });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to resolve return" });
+  }
+};
+app.post("/api/operations/returns/:returnId/resolve", handleResolveReturn);
+app.post("/api/v1/operations/returns/:returnId/resolve", handleResolveReturn);
+
+// 18. POST /api/operations/orders/:orderId/payment-reminder & /api/v1/...
+const handleSendPaymentReminder = async (req: express.Request, res: express.Response) => {
+  try {
+    const { sentBy } = req.body || {};
+    const reminder = await operationsService.sendPaymentReminder(req.params.orderId, sentBy, getIdempotencyKey(req));
+    return res.json({ success: true, reminder });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to send payment reminder" });
+  }
+};
+app.post("/api/operations/orders/:orderId/payment-reminder", handleSendPaymentReminder);
+app.post("/api/v1/operations/orders/:orderId/payment-reminder", handleSendPaymentReminder);
+
+// 19. POST /api/operations/orders/:orderId/whatsapp-payment-reminder & /api/v1/...
+const handleSendWhatsAppPaymentReminder = async (req: express.Request, res: express.Response) => {
+  try {
+    const { phoneOverride, sentBy } = req.body || {};
+    const reminder = await operationsService.sendWhatsAppPaymentReminder(req.params.orderId, phoneOverride, sentBy, getIdempotencyKey(req));
+    return res.json({ success: true, reminder });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to send WhatsApp payment reminder" });
+  }
+};
+app.post("/api/operations/orders/:orderId/whatsapp-payment-reminder", handleSendWhatsAppPaymentReminder);
+app.post("/api/v1/operations/orders/:orderId/whatsapp-payment-reminder", handleSendWhatsAppPaymentReminder);
+
+// 20. CATEGORY MASTER API ENDPOINTS (GET, POST, PUT, DELETE) -> violeafydb database
+const handleGetCategories = async (req: express.Request, res: express.Response) => {
+  try {
+    const categories = await getCollectionDocs("product_categories");
+    return res.json({ success: true, count: categories.length, docs: categories, categories });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to fetch categories" });
+  }
+};
+app.get("/api/categories", handleGetCategories);
+app.get("/api/v1/categories", handleGetCategories);
+
+const handleCreateOrUpdateCategory = async (req: express.Request, res: express.Response) => {
+  try {
+    const { id, name, description, imageUrl, storagePath } = req.body || {};
+    if (!name || typeof name !== 'string') {
+      return res.status(400).json({ error: "Category name is required" });
+    }
+    const catId = id || `cat_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+    const categoryDoc = {
+      id: catId,
+      name: name.trim(),
+      description: description || '',
+      imageUrl: imageUrl || '',
+      storagePath: storagePath || '',
+      updatedAt: new Date().toISOString(),
+      ...(id ? {} : { createdAt: new Date().toISOString() })
+    };
+    await saveCollectionDoc("product_categories", categoryDoc);
+    return res.json({ success: true, doc: categoryDoc, category: categoryDoc });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to save category" });
+  }
+};
+app.post("/api/categories", handleCreateOrUpdateCategory);
+app.post("/api/v1/categories", handleCreateOrUpdateCategory);
+
+const handleUpdateCategoryById = async (req: express.Request, res: express.Response) => {
+  try {
+    const catId = req.params.id;
+    const { name, description, imageUrl, storagePath } = req.body || {};
+    const existingCategories = await getCollectionDocs("product_categories");
+    const existing = existingCategories.find((c) => String(c.id) === String(catId));
+    
+    const categoryDoc = {
+      ...(existing || {}),
+      ...req.body,
+      id: catId,
+      name: name ? name.trim() : existing?.name || '',
+      updatedAt: new Date().toISOString(),
+    };
+    await saveCollectionDoc("product_categories", categoryDoc);
+    return res.json({ success: true, doc: categoryDoc, category: categoryDoc });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to update category" });
+  }
+};
+app.put("/api/categories/:id", handleUpdateCategoryById);
+app.put("/api/v1/categories/:id", handleUpdateCategoryById);
+
+const handleDeleteCategoryById = async (req: express.Request, res: express.Response) => {
+  try {
+    const catId = req.params.id;
+    await deleteCollectionDoc("product_categories", catId);
+    return res.json({ success: true, message: `Category '${catId}' deleted successfully` });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to delete category" });
+  }
+};
+app.delete("/api/categories/:id", handleDeleteCategoryById);
+app.delete("/api/v1/categories/:id", handleDeleteCategoryById);
+
+const handleUploadCategoryPicture = async (req: express.Request, res: express.Response) => {
+  try {
+    const catId = req.params.id || req.body?.id || req.body?.categoryName;
+    const file = req.file;
+    const { imageUrl, categoryName } = req.body || {};
+
+    const existingCategories = await getCollectionDocs("product_categories");
+    let existing = existingCategories.find((c) => String(c.id) === String(catId) || c.name?.toLowerCase() === String(catId).toLowerCase() || c.name?.toLowerCase() === (categoryName || '').toLowerCase());
+
+    let finalImageUrl = imageUrl || existing?.imageUrl || '';
+    let storagePath = existing?.storagePath || `categories/${catId || 'default'}/main.jpg`;
+
+    if (file && adminStorage) {
+      try {
+        const bucket = adminStorage.bucket();
+        const fileRef = bucket.file(storagePath);
+        await fileRef.save(file.buffer, {
+          metadata: { contentType: file.mimetype || 'image/jpeg' }
+        });
+        await fileRef.makePublic().catch(() => {});
+        finalImageUrl = `https://storage.googleapis.com/${bucket.name}/${storagePath}`;
+      } catch (storageErr) {
+        console.warn("[VIO-STORAGE] Storage save failed, falling back to base64 data URL", storageErr);
+        const base64 = file.buffer.toString('base64');
+        finalImageUrl = `data:${file.mimetype || 'image/jpeg'};base64,${base64}`;
+      }
+    } else if (file) {
+      const base64 = file.buffer.toString('base64');
+      finalImageUrl = `data:${file.mimetype || 'image/jpeg'};base64,${base64}`;
+    }
+
+    const docId = existing?.id || (catId && !catId.includes(' ') ? catId : `cat_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`);
+    const categoryDoc = {
+      ...(existing || {}),
+      id: docId,
+      name: existing?.name || categoryName || catId || 'New Category',
+      imageUrl: finalImageUrl,
+      storagePath,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await saveCollectionDoc("product_categories", categoryDoc);
+    return res.json({ success: true, doc: categoryDoc, category: categoryDoc });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to upload category picture" });
+  }
+};
+app.post("/api/categories/:id/picture", upload.single("image"), handleUploadCategoryPicture);
+app.post("/api/v1/categories/:id/picture", upload.single("image"), handleUploadCategoryPicture);
+app.post("/api/categories/picture", upload.single("image"), handleUploadCategoryPicture);
+
+// 21. BRAND MASTERS API ENDPOINTS (GET, POST, PUT, DELETE, PICTURE) -> violeafydb product_brands
+const handleGetBrands = async (req: express.Request, res: express.Response) => {
+  try {
+    const brands = await getCollectionDocs("product_brands");
+    return res.json({ success: true, count: brands.length, docs: brands, brands });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to fetch brands" });
+  }
+};
+app.get("/api/brands", handleGetBrands);
+app.get("/api/v1/brands", handleGetBrands);
+
+const handleCreateOrUpdateBrand = async (req: express.Request, res: express.Response) => {
+  try {
+    const { id, name, owner, description, imageUrl, storagePath } = req.body || {};
+    if (!name || typeof name !== 'string') {
+      return res.status(400).json({ error: "Brand name is required" });
+    }
+    const brandId = id || `brand_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+    const brandDoc = {
+      id: brandId,
+      name: name.trim(),
+      owner: (owner || 'Generic Owner').trim(),
+      description: description || '',
+      imageUrl: imageUrl || '',
+      storagePath: storagePath || '',
+      updatedAt: new Date().toISOString(),
+      ...(id ? {} : { createdAt: new Date().toISOString() })
+    };
+    await saveCollectionDoc("product_brands", brandDoc);
+    return res.json({ success: true, doc: brandDoc, brand: brandDoc });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to save brand" });
+  }
+};
+app.post("/api/brands", handleCreateOrUpdateBrand);
+app.post("/api/v1/brands", handleCreateOrUpdateBrand);
+
+const handleUpdateBrandById = async (req: express.Request, res: express.Response) => {
+  try {
+    const brandId = req.params.id;
+    const { name, owner, description, imageUrl, storagePath } = req.body || {};
+    const existingBrands = await getCollectionDocs("product_brands");
+    const existing = existingBrands.find((b) => String(b.id) === String(brandId));
+
+    const brandDoc = {
+      ...(existing || {}),
+      ...req.body,
+      id: brandId,
+      name: name ? name.trim() : existing?.name || '',
+      owner: owner ? owner.trim() : existing?.owner || 'Generic Owner',
+      updatedAt: new Date().toISOString(),
+    };
+    await saveCollectionDoc("product_brands", brandDoc);
+    return res.json({ success: true, doc: brandDoc, brand: brandDoc });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to update brand" });
+  }
+};
+app.put("/api/brands/:id", handleUpdateBrandById);
+app.put("/api/v1/brands/:id", handleUpdateBrandById);
+
+const handleDeleteBrandById = async (req: express.Request, res: express.Response) => {
+  try {
+    const brandId = req.params.id;
+    await deleteCollectionDoc("product_brands", brandId);
+    return res.json({ success: true, message: `Brand '${brandId}' deleted successfully` });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to delete brand" });
+  }
+};
+app.delete("/api/brands/:id", handleDeleteBrandById);
+app.delete("/api/v1/brands/:id", handleDeleteBrandById);
+
+const handleUploadBrandPicture = async (req: express.Request, res: express.Response) => {
+  try {
+    const brandId = req.params.id || req.body?.id || req.body?.brandName;
+    const file = req.file;
+    const { imageUrl, brandName, owner } = req.body || {};
+
+    const existingBrands = await getCollectionDocs("product_brands");
+    let existing = existingBrands.find((b) => String(b.id) === String(brandId) || b.name?.toLowerCase() === String(brandId).toLowerCase() || b.name?.toLowerCase() === (brandName || '').toLowerCase());
+
+    let finalImageUrl = imageUrl || existing?.imageUrl || '';
+    let storagePath = existing?.storagePath || `brands/${brandId || 'default'}/main.jpg`;
+
+    if (file && adminStorage) {
+      try {
+        const bucket = adminStorage.bucket();
+        const fileRef = bucket.file(storagePath);
+        await fileRef.save(file.buffer, {
+          metadata: { contentType: file.mimetype || 'image/jpeg' }
+        });
+        await fileRef.makePublic().catch(() => {});
+        finalImageUrl = `https://storage.googleapis.com/${bucket.name}/${storagePath}`;
+      } catch (storageErr) {
+        console.warn("[VIO-STORAGE] Storage save failed, falling back to base64 data URL", storageErr);
+        const base64 = file.buffer.toString('base64');
+        finalImageUrl = `data:${file.mimetype || 'image/jpeg'};base64,${base64}`;
+      }
+    } else if (file) {
+      const base64 = file.buffer.toString('base64');
+      finalImageUrl = `data:${file.mimetype || 'image/jpeg'};base64,${base64}`;
+    }
+
+    const docId = existing?.id || (brandId && !brandId.includes(' ') ? brandId : `brand_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`);
+    const brandDoc = {
+      ...(existing || {}),
+      id: docId,
+      name: existing?.name || brandName || brandId || 'New Brand',
+      owner: existing?.owner || owner || 'Generic Owner',
+      imageUrl: finalImageUrl,
+      storagePath,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await saveCollectionDoc("product_brands", brandDoc);
+    return res.json({ success: true, doc: brandDoc, brand: brandDoc });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to upload brand picture" });
+  }
+};
+app.post("/api/brands/:id/picture", upload.single("image"), handleUploadBrandPicture);
+app.post("/api/v1/brands/:id/picture", upload.single("image"), handleUploadBrandPicture);
+app.post("/api/brands/picture", upload.single("image"), handleUploadBrandPicture);
+
+// 22. BRAND OWNER MASTERS API ENDPOINTS (GET, POST, PUT, DELETE, PICTURE) -> violeafydb product_brand_owners
+const handleGetBrandOwners = async (req: express.Request, res: express.Response) => {
+  try {
+    const owners = await getCollectionDocs("product_brand_owners");
+    return res.json({ success: true, count: owners.length, docs: owners, owners, brandOwners: owners });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to fetch brand owners" });
+  }
+};
+app.get("/api/brand-owners", handleGetBrandOwners);
+app.get("/api/v1/brand-owners", handleGetBrandOwners);
+
+const handleCreateOrUpdateBrandOwner = async (req: express.Request, res: express.Response) => {
+  try {
+    const { id, name, contactPerson, contactEmail, contactPhone, description, imageUrl, storagePath } = req.body || {};
+    if (!name || typeof name !== 'string') {
+      return res.status(400).json({ error: "Brand owner name is required" });
+    }
+    const ownerId = id || `owner_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+    const ownerDoc = {
+      id: ownerId,
+      name: name.trim(),
+      contactPerson: contactPerson || '',
+      contactEmail: contactEmail || '',
+      contactPhone: contactPhone || '',
+      description: description || '',
+      imageUrl: imageUrl || '',
+      storagePath: storagePath || '',
+      updatedAt: new Date().toISOString(),
+      ...(id ? {} : { createdAt: new Date().toISOString() })
+    };
+    await saveCollectionDoc("product_brand_owners", ownerDoc);
+    return res.json({ success: true, doc: ownerDoc, owner: ownerDoc, brandOwner: ownerDoc });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to save brand owner" });
+  }
+};
+app.post("/api/brand-owners", handleCreateOrUpdateBrandOwner);
+app.post("/api/v1/brand-owners", handleCreateOrUpdateBrandOwner);
+
+const handleUpdateBrandOwnerById = async (req: express.Request, res: express.Response) => {
+  try {
+    const ownerId = req.params.id;
+    const { name } = req.body || {};
+    const existingOwners = await getCollectionDocs("product_brand_owners");
+    const existing = existingOwners.find((o) => String(o.id) === String(ownerId));
+
+    const ownerDoc = {
+      ...(existing || {}),
+      ...req.body,
+      id: ownerId,
+      name: name ? name.trim() : existing?.name || '',
+      updatedAt: new Date().toISOString(),
+    };
+    await saveCollectionDoc("product_brand_owners", ownerDoc);
+    return res.json({ success: true, doc: ownerDoc, owner: ownerDoc, brandOwner: ownerDoc });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to update brand owner" });
+  }
+};
+app.put("/api/brand-owners/:id", handleUpdateBrandOwnerById);
+app.put("/api/v1/brand-owners/:id", handleUpdateBrandOwnerById);
+
+const handleDeleteBrandOwnerById = async (req: express.Request, res: express.Response) => {
+  try {
+    const ownerId = req.params.id;
+    await deleteCollectionDoc("product_brand_owners", ownerId);
+    return res.json({ success: true, message: `Brand owner '${ownerId}' deleted successfully` });
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || "Failed to delete brand owner" });
+  }
+};
+app.delete("/api/brand-owners/:id", handleDeleteBrandOwnerById);
+app.delete("/api/v1/brand-owners/:id", handleDeleteBrandOwnerById);
+
+const handleUploadBrandOwnerPicture = async (req: express.Request, res: express.Response) => {
+  try {
+    const ownerId = req.params.id || req.body?.id || req.body?.ownerName;
+    const file = req.file;
+    const { imageUrl, ownerName } = req.body || {};
+
+    const existingOwners = await getCollectionDocs("product_brand_owners");
+    let existing = existingOwners.find((o) => String(o.id) === String(ownerId) || o.name?.toLowerCase() === String(ownerId).toLowerCase() || o.name?.toLowerCase() === (ownerName || '').toLowerCase());
+
+    let finalImageUrl = imageUrl || existing?.imageUrl || '';
+    let storagePath = existing?.storagePath || `brand_owners/${ownerId || 'default'}/main.jpg`;
+
+    if (file && adminStorage) {
+      try {
+        const bucket = adminStorage.bucket();
+        const fileRef = bucket.file(storagePath);
+        await fileRef.save(file.buffer, {
+          metadata: { contentType: file.mimetype || 'image/jpeg' }
+        });
+        await fileRef.makePublic().catch(() => {});
+        finalImageUrl = `https://storage.googleapis.com/${bucket.name}/${storagePath}`;
+      } catch (storageErr) {
+        console.warn("[VIO-STORAGE] Storage save failed, falling back to base64 data URL", storageErr);
+        const base64 = file.buffer.toString('base64');
+        finalImageUrl = `data:${file.mimetype || 'image/jpeg'};base64,${base64}`;
+      }
+    } else if (file) {
+      const base64 = file.buffer.toString('base64');
+      finalImageUrl = `data:${file.mimetype || 'image/jpeg'};base64,${base64}`;
+    }
+
+    const docId = existing?.id || (ownerId && !ownerId.includes(' ') ? ownerId : `owner_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`);
+    const ownerDoc = {
+      ...(existing || {}),
+      id: docId,
+      name: existing?.name || ownerName || ownerId || 'New Brand Owner',
+      imageUrl: finalImageUrl,
+      storagePath,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await saveCollectionDoc("product_brand_owners", ownerDoc);
+    return res.json({ success: true, doc: ownerDoc, owner: ownerDoc, brandOwner: ownerDoc });
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "Failed to upload brand owner picture" });
+  }
+};
+app.post("/api/brand-owners/:id/picture", upload.single("image"), handleUploadBrandOwnerPicture);
+app.post("/api/v1/brand-owners/:id/picture", upload.single("image"), handleUploadBrandOwnerPicture);
+app.post("/api/brand-owners/picture", upload.single("image"), handleUploadBrandOwnerPicture);
+
+// GENERIC DATABASE PROXY ROUTE (Supports BaseRepository proxy fallbacks)
+app.get("/api/db/:collection", async (req, res) => {
+  try {
+    const docs = await getCollectionDocs(req.params.collection);
+    return res.json({ success: true, docs });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message });
+  }
+});
+
+app.get("/api/db/:collection/:id", async (req, res) => {
+  try {
+    const docs = await getCollectionDocs(req.params.collection);
+    const doc = docs.find((d) => String(d.id) === String(req.params.id));
+    if (!doc) return res.status(404).json({ error: "Document not found" });
+    return res.json({ success: true, doc });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message });
+  }
+});
+
+app.post("/api/db/:collection", async (req, res) => {
+  try {
+    await saveCollectionDoc(req.params.collection, req.body);
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(400).json({ error: err?.message });
+  }
+});
+
+app.delete("/api/db/:collection/:id", async (req, res) => {
+  try {
+    await deleteCollectionDoc(req.params.collection, req.params.id);
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(400).json({ error: err?.message });
+  }
+});
+
 app.all("/api/*", (req, res) => {
   res.status(404).json({ error: `API endpoint ${req.originalUrl} not found` });
 });
@@ -1197,8 +2027,8 @@ async function startServer() {
   app.listen(PORT, HOST, () => {
     console.log(`[SERVER] Running on http://${HOST}:${PORT} (production=${isProduction})`);
     // Run database seeding non-blockingly after listening on port
-    ensureDefaultCommissionRules().catch((err) => console.warn("[COMMISSION] Seeding rules warning:", err));
-    ensureDefaultPartnerLevels().catch((err) => console.warn("[COMMISSION] Seeding levels warning:", err));
+    void ensureDefaultCommissionRules().catch((err) => console.warn("[COMMISSION] Seeding rules warning:", err));
+    void ensureDefaultPartnerLevels().catch((err) => console.warn("[COMMISSION] Seeding levels warning:", err));
   });
 }
 

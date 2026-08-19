@@ -32,8 +32,9 @@ function initFirebaseAdminApp() {
     }
   }
 
-  // 2. Check local candidate service account key files
-  if (!serviceAccount) {
+  // Local key files are a development fallback. Hosted runtimes should use
+  // their injected credentials or Application Default Credentials.
+  if (!serviceAccount && process.env.NODE_ENV !== 'production') {
     const candidatePaths = [
       path.join(process.cwd(), 'firebase-applet-config.json'),
       path.join(process.cwd(), 'serviceAccountKey.json'),

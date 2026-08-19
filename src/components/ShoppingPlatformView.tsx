@@ -48,6 +48,7 @@ export default function ShoppingPlatformView() {
     walletLedgers,
     addCustomAuditLog,
     customCategories,
+    categories,
     customBrands,
     customBrandOwners,
     updateProduct,
@@ -315,11 +316,15 @@ export default function ShoppingPlatformView() {
       'Dairy': '🥛',
       'Uncategorized': '📦'
     };
-    return dynamicCategories.map(cat => ({
-      name: cat,
-      icon: defaultIcons[cat] || '📦'
-    }));
-  }, [dynamicCategories]);
+    return dynamicCategories.map(cat => {
+      const imageUrl = categories.find(c => c.name.toLowerCase() === cat.toLowerCase())?.imageUrl;
+      return {
+        name: cat,
+        icon: defaultIcons[cat] || '📦',
+        imageUrl
+      };
+    });
+  }, [dynamicCategories, categories]);
 
   // Map product categories
   const getProductCategory = (p: any) => {
@@ -988,7 +993,11 @@ export default function ShoppingPlatformView() {
                       }}
                       className="flex flex-col items-center gap-1.5 shrink-0 snap-start p-3 bg-slate-50 dark:bg-slate-900 hover:bg-[#22C55E]/5 border border-transparent hover:border-[#22C55E]/20 rounded-2xl w-20 transition"
                     >
-                      <span className="text-lg">{cat.icon}</span>
+                      {cat.imageUrl ? (
+                        <img src={cat.imageUrl} alt={cat.name} className="w-6 h-6 rounded-full object-cover" />
+                      ) : (
+                        <span className="text-lg">{cat.icon}</span>
+                      )}
                       <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 text-center truncate w-full">{cat.name}</span>
                     </button>
                   ))}

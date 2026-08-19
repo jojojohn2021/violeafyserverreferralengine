@@ -58,6 +58,7 @@ export interface ProductPerformance {
   id: string;
   name: string;
   sku: string;
+  hsnCode?: string;
   packingSize: string;
   unit: string;
   onlinePrice: number;
@@ -258,6 +259,52 @@ export interface BrandConfig {
   welcomeHeader: string;
   layoutStyle: 'split' | 'backdrop' | 'compact';
   overlayOpacity: number;
+}
+
+export interface FormatInvoice {
+  id: string;
+  companyName: string;
+  addressess: string;
+  addressess1: string;
+  mobileNumber: string;
+  customerCareNumber: string;
+  customerCareEmail: string;
+  webAddress: string;
+  defaultSelection: boolean;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+  description?: string;
+  imageUrl?: string;
+  storagePath?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface Brand {
+  id: string;
+  name: string;
+  owner: string;
+  description?: string;
+  imageUrl?: string;
+  storagePath?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface BrandOwner {
+  id: string;
+  name: string;
+  contactPerson?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  description?: string;
+  imageUrl?: string;
+  storagePath?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface ReferralChain {

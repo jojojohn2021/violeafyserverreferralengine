@@ -60,3 +60,77 @@ export async function uploadProductImage(file: File, productId: string): Promise
     fileSize: file.size,
   };
 }
+
+export async function uploadCategoryImage(file: File, categoryId: string): Promise<UploadedFileMetadata> {
+  const token = auth?.currentUser ? await auth.currentUser.getIdToken() : null;
+  const formData = new FormData();
+  formData.append('image', file);
+  formData.append('file', file);
+
+  const response = await fetch(`/api/categories/${categoryId}/picture`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    body: formData,
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || !payload.category?.imageUrl) {
+    return uploadFromBrowser(file, `categories/${categoryId}/main.jpg`);
+  }
+  return {
+    downloadUrl: payload.category.imageUrl,
+    storagePath: payload.category.storagePath || `categories/${categoryId}/main.jpg`,
+    fileName: file.name,
+    contentType: file.type,
+    fileSize: file.size,
+  };
+}
+
+export async function uploadBrandImage(file: File, brandId: string): Promise<UploadedFileMetadata> {
+  const token = auth?.currentUser ? await auth.currentUser.getIdToken() : null;
+  const formData = new FormData();
+  formData.append('image', file);
+  formData.append('file', file);
+
+  const response = await fetch(`/api/brands/${brandId}/picture`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    body: formData,
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || !(payload.brand?.imageUrl || payload.doc?.imageUrl)) {
+    return uploadFromBrowser(file, `brands/${brandId}/main.jpg`);
+  }
+  const imgUrl = payload.brand?.imageUrl || payload.doc?.imageUrl;
+  return {
+    downloadUrl: imgUrl,
+    storagePath: payload.brand?.storagePath || payload.doc?.storagePath || `brands/${brandId}/main.jpg`,
+    fileName: file.name,
+    contentType: file.type,
+    fileSize: file.size,
+  };
+}
+
+export async function uploadBrandOwnerImage(file: File, ownerId: string): Promise<UploadedFileMetadata> {
+  const token = auth?.currentUser ? await auth.currentUser.getIdToken() : null;
+  const formData = new FormData();
+  formData.append('image', file);
+  formData.append('file', file);
+
+  const response = await fetch(`/api/brand-owners/${ownerId}/picture`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    body: formData,
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || !(payload.owner?.imageUrl || payload.doc?.imageUrl)) {
+    return uploadFromBrowser(file, `brand_owners/${ownerId}/main.jpg`);
+  }
+  const imgUrl = payload.owner?.imageUrl || payload.doc?.imageUrl;
+  return {
+    downloadUrl: imgUrl,
+    storagePath: payload.owner?.storagePath || payload.doc?.storagePath || `brand_owners/${ownerId}/main.jpg`,
+    fileName: file.name,
+    contentType: file.type,
+    fileSize: file.size,
+  };
+}

@@ -7,14 +7,16 @@ import {
   LineChart, ShoppingBag, Heart, BarChart3, TrendingUp, Grid, 
   Trash2, Plus, Edit, DollarSign, HelpCircle, Check, Award,
   Users, Tag, Building2, Search, FolderKanban, Sparkles,
-  ChevronDown, X, ArrowUpDown, Filter
+  ChevronDown, X, ArrowUpDown, Filter, RefreshCw
 } from 'lucide-react';
 
 export default function PerformanceTrackingView() {
   const { 
     hasAccess, products, updateProduct, addProduct, deleteProduct, customers, updateCustomer, addCustomer, salesOrders, clearAllData, recalculateAllMasterRecords,
     productReviews, addProductReview, currentUser,
-    customCategories, setCustomCategories,
+    customCategories, setCustomCategories, categories, uploadCategoryPicture, createCategory, updateCategory, deleteCategory,
+    brands, createBrand, updateBrand, deleteBrand, uploadBrandPicture,
+    brandOwners, createBrandOwner, updateBrandOwner, deleteBrandOwner, uploadBrandOwnerPicture,
     customBrands, setCustomBrands,
     customBrandOwners, setCustomBrandOwners
   } = useCRM();
@@ -51,9 +53,14 @@ export default function PerformanceTrackingView() {
   const [expandedProductId, setExpandedProductId] = useState<string | null>(null);
   const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
   const [deletingMasterId, setDeletingMasterId] = useState<string | null>(null);
+  const [uploadingCategoryImageFor, setUploadingCategoryImageFor] = useState<string | null>(null);
+  const [categoryImageError, setCategoryImageError] = useState<string | null>(null);
+  const categoryImageInputRef = useRef<HTMLInputElement>(null);
+  const [categoryImageUploadTarget, setCategoryImageUploadTarget] = useState<string | null>(null);
   const [skuError, setSkuError] = useState<string | null>(null);
   const [editName, setEditName] = useState<string>('');
   const [editSku, setEditSku] = useState<string>('');
+  const [editHsnCode, setEditHsnCode] = useState<string>('');
   const [editPackingSize, setEditPackingSize] = useState<string>('');
   const [editUnit, setEditUnit] = useState<string>('');
   const [editOnlinePrice, setEditOnlinePrice] = useState<number>(0);
@@ -84,11 +91,35 @@ export default function PerformanceTrackingView() {
   const [editDiscount, setEditDiscount] = useState<number>(0);
   const [editRating, setEditRating] = useState<number>(5);
   const [editReviewsCount, setEditReviewsCount] = useState<number>(0);
+
+  // New Category Master picture upload states
+  const [newMasterCategoryFile, setNewMasterCategoryFile] = useState<File | null>(null);
+  const [newMasterCategoryPreview, setNewMasterCategoryPreview] = useState<string>('');
+  const [newMasterCategoryDescription, setNewMasterCategoryDescription] = useState<string>('');
+
+  // New Brand & Brand Owner Master picture upload states
+  const [newMasterBrandFile, setNewMasterBrandFile] = useState<File | null>(null);
+  const [newMasterBrandPreview, setNewMasterBrandPreview] = useState<string>('');
+  const [newMasterBrandDescription, setNewMasterBrandDescription] = useState<string>('');
+
+  const [newMasterOwnerFile, setNewMasterOwnerFile] = useState<File | null>(null);
+  const [newMasterOwnerPreview, setNewMasterOwnerPreview] = useState<string>('');
+  const [newMasterOwnerDescription, setNewMasterOwnerDescription] = useState<string>('');
+
+  // Upload picture targets
+  const [brandImageUploadTarget, setBrandImageUploadTarget] = useState<string | null>(null);
+  const [uploadingBrandImageFor, setUploadingBrandImageFor] = useState<string | null>(null);
+  const brandImageInputRef = useRef<HTMLInputElement>(null);
+
+  const [ownerImageUploadTarget, setOwnerImageUploadTarget] = useState<string | null>(null);
+  const [uploadingOwnerImageFor, setUploadingOwnerImageFor] = useState<string | null>(null);
+  const ownerImageInputRef = useRef<HTMLInputElement>(null);
  
   // New product addition
   const [isAddingProduct, setIsAddingProduct] = useState(false);
   const [prodName, setProdName] = useState('');
   const [prodSku, setProdSku] = useState('');
+  const [prodHsnCode, setProdHsnCode] = useState('');
   const [prodPackingSize, setProdPackingSize] = useState('500ml Bottle');
   const [prodUnit, setProdUnit] = useState('Nos');
   const [prodOnlinePrice, setProdOnlinePrice] = useState<number>(12);
@@ -323,25 +354,29 @@ export default function PerformanceTrackingView() {
     );
   }
 
-  // Dynamic master arrays computed from active product data + custom created records
+  // Dynamic master arrays computed from active product data + DB records + custom created records
   const dynamicCategories = Array.from(new Set([
+    ...categories.map(c => c.name),
     ...customCategories,
     ...products.map(p => p.category || 'Uncategorized')
   ])).filter(Boolean).sort();
 
   const dynamicBrands = Array.from(new Set([
+    ...brands.map(b => b.name),
     ...customBrands.map(b => b.name),
     ...products.map(p => p.brand).filter(Boolean) as string[]
   ])).filter(Boolean).map(brandName => {
+    const db = brands.find(b => b.name.toLowerCase() === brandName.toLowerCase());
     const cb = customBrands.find(c => c.name.toLowerCase() === brandName.toLowerCase());
     const pb = products.find(p => (p.brand || '').toLowerCase() === brandName.toLowerCase());
     return {
       name: brandName,
-      owner: cb?.owner || pb?.brandOwner || ''
+      owner: db?.owner || cb?.owner || pb?.brandOwner || ''
     };
   }).sort((a, b) => a.name.localeCompare(b.name));
 
   const dynamicBrandOwners = Array.from(new Set([
+    ...brandOwners.map(o => o.name),
     ...customBrandOwners,
     ...products.map(p => p.brandOwner).filter(Boolean) as string[],
     ...dynamicBrands.map(b => b.owner).filter(Boolean)
@@ -417,7 +452,7 @@ export default function PerformanceTrackingView() {
   };
 
   // Helper functions to add/edit/delete masters
-  const handleAddCategory = (name: string) => {
+  const handleAddCategory = async (name: string, description?: string, file?: File | null) => {
     const trimmed = name.trim();
     if (!trimmed) return;
     if (dynamicCategories.some(c => c.toLowerCase() === trimmed.toLowerCase())) {
@@ -425,9 +460,18 @@ export default function PerformanceTrackingView() {
       return;
     }
     setCustomCategories(prev => [...prev, trimmed]);
+    try {
+      if (file) {
+        await uploadCategoryPicture(trimmed, file);
+      } else {
+        await createCategory({ name: trimmed, description: description || '' });
+      }
+    } catch (err) {
+      console.error('Failed to create category doc in DB:', err);
+    }
   };
 
-  const handleEditCategory = (oldName: string, newName: string) => {
+  const handleEditCategory = async (oldName: string, newName: string) => {
     const trimmedNew = newName.trim();
     if (!trimmedNew || trimmedNew.toLowerCase() === oldName.toLowerCase()) return;
     
@@ -442,18 +486,75 @@ export default function PerformanceTrackingView() {
       const filtered = prev.filter(c => c.toLowerCase() !== oldName.toLowerCase());
       return [...filtered, trimmedNew];
     });
+
+    const existingCat = categories.find(c => c.name.toLowerCase() === oldName.toLowerCase());
+    if (existingCat) {
+      try {
+        await updateCategory(existingCat.id, { name: trimmedNew });
+      } catch (err) {
+        console.error('Failed to update category doc in DB:', err);
+      }
+    } else {
+      try {
+        await createCategory({ name: trimmedNew });
+      } catch (err) {
+        console.error('Failed to save updated category doc in DB:', err);
+      }
+    }
   };
 
-  const handleDeleteCategory = (catName: string) => {
+  const handleDeleteCategory = async (catName: string) => {
     products.forEach(p => {
       if ((p.category || 'Uncategorized').toLowerCase() === catName.toLowerCase()) {
         updateProduct(p.id, { category: 'Uncategorized' });
       }
     });
     setCustomCategories(prev => prev.filter(c => c.toLowerCase() !== catName.toLowerCase()));
+
+    const existingCat = categories.find(c => c.name.toLowerCase() === catName.toLowerCase());
+    if (existingCat) {
+      try {
+        await deleteCategory(existingCat.id);
+      } catch (err) {
+        console.error('Failed to delete category doc from DB:', err);
+      }
+    }
   };
 
-  const handleAddBrand = (name: string, owner: string) => {
+  const getCategoryImage = (catName: string) => {
+    return categories.find(c => c.name.toLowerCase() === catName.toLowerCase())?.imageUrl;
+  };
+
+  const handleCategoryImageClick = (catName: string) => {
+    setCategoryImageUploadTarget(catName);
+    categoryImageInputRef.current?.click();
+  };
+
+  const handleCategoryImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const catName = categoryImageUploadTarget;
+    e.target.value = '';
+    if (!file || !catName) return;
+
+    if (!file.type.startsWith('image/') || file.size > 10 * 1024 * 1024) {
+      setCategoryImageError('Please select an image smaller than 10MB.');
+      return;
+    }
+
+    try {
+      setCategoryImageError(null);
+      setUploadingCategoryImageFor(catName);
+      await uploadCategoryPicture(catName, file);
+    } catch (error) {
+      console.error('Category image upload failed', error);
+      setCategoryImageError('Failed to upload category picture. Please try again.');
+    } finally {
+      setUploadingCategoryImageFor(null);
+      setCategoryImageUploadTarget(null);
+    }
+  };
+
+  const handleAddBrand = async (name: string, owner: string, description?: string, file?: File | null) => {
     const bName = name.trim();
     const bOwner = owner.trim() || 'Generic Owner';
     if (!bName) return;
@@ -465,9 +566,18 @@ export default function PerformanceTrackingView() {
     if (!customBrandOwners.some(o => o.toLowerCase() === bOwner.toLowerCase())) {
       setCustomBrandOwners(prev => [...prev, bOwner]);
     }
+    try {
+      if (file) {
+        await uploadBrandPicture(bName, file, bOwner);
+      } else {
+        await createBrand({ name: bName, owner: bOwner, description: description || '' });
+      }
+    } catch (err) {
+      console.error('Failed to create brand doc in DB:', err);
+    }
   };
 
-  const handleEditBrand = (oldName: string, newName: string, newOwner: string) => {
+  const handleEditBrand = async (oldName: string, newName: string, newOwner: string) => {
     const trimmedNew = newName.trim();
     const trimmedOwner = newOwner.trim() || 'Generic Owner';
     if (!trimmedNew) return;
@@ -487,18 +597,69 @@ export default function PerformanceTrackingView() {
     if (!customBrandOwners.some(o => o.toLowerCase() === trimmedOwner.toLowerCase())) {
       setCustomBrandOwners(prev => [...prev, trimmedOwner]);
     }
+
+    const existingBrand = brands.find(b => b.name.toLowerCase() === oldName.toLowerCase());
+    if (existingBrand) {
+      try {
+        await updateBrand(existingBrand.id, { name: trimmedNew, owner: trimmedOwner });
+      } catch (err) {
+        console.error('Failed to update brand doc in DB:', err);
+      }
+    } else {
+      try {
+        await createBrand({ name: trimmedNew, owner: trimmedOwner });
+      } catch (err) {
+        console.error('Failed to create brand doc in DB:', err);
+      }
+    }
   };
 
-  const handleDeleteBrand = (brandName: string) => {
+  const handleDeleteBrand = async (brandName: string) => {
     products.forEach(p => {
       if ((p.brand || 'Generic').toLowerCase() === brandName.toLowerCase()) {
         updateProduct(p.id, { brand: 'Generic', brandOwner: 'Generic Owner' });
       }
     });
     setCustomBrands(prev => prev.filter(b => b.name.toLowerCase() !== brandName.toLowerCase()));
+
+    const existingBrand = brands.find(b => b.name.toLowerCase() === brandName.toLowerCase());
+    if (existingBrand) {
+      try {
+        await deleteBrand(existingBrand.id);
+      } catch (err) {
+        console.error('Failed to delete brand doc from DB:', err);
+      }
+    }
   };
 
-  const handleAddBrandOwner = (name: string) => {
+  const getBrandImage = (brandName: string) => {
+    return brands.find(b => b.name.toLowerCase() === brandName.toLowerCase())?.imageUrl;
+  };
+
+  const handleBrandImageClick = (brandName: string) => {
+    setBrandImageUploadTarget(brandName);
+    brandImageInputRef.current?.click();
+  };
+
+  const handleBrandImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const brandName = brandImageUploadTarget;
+    e.target.value = '';
+    if (!file || !brandName) return;
+
+    try {
+      setUploadingBrandImageFor(brandName);
+      const existing = dynamicBrands.find(b => b.name.toLowerCase() === brandName.toLowerCase());
+      await uploadBrandPicture(brandName, file, existing?.owner || 'Generic Owner');
+    } catch (error) {
+      console.error('Brand image upload failed', error);
+    } finally {
+      setUploadingBrandImageFor(null);
+      setBrandImageUploadTarget(null);
+    }
+  };
+
+  const handleAddBrandOwner = async (name: string, description?: string, file?: File | null) => {
     const trimmed = name.trim();
     if (!trimmed) return;
     if (dynamicBrandOwners.some(o => o.toLowerCase() === trimmed.toLowerCase())) {
@@ -506,9 +667,18 @@ export default function PerformanceTrackingView() {
       return;
     }
     setCustomBrandOwners(prev => [...prev, trimmed]);
+    try {
+      if (file) {
+        await uploadBrandOwnerPicture(trimmed, file);
+      } else {
+        await createBrandOwner({ name: trimmed, description: description || '' });
+      }
+    } catch (err) {
+      console.error('Failed to create brand owner doc in DB:', err);
+    }
   };
 
-  const handleEditBrandOwner = (oldName: string, newName: string) => {
+  const handleEditBrandOwner = async (oldName: string, newName: string) => {
     const trimmedNew = newName.trim();
     if (!trimmedNew || trimmedNew.toLowerCase() === oldName.toLowerCase()) return;
 
@@ -527,9 +697,24 @@ export default function PerformanceTrackingView() {
       const filtered = prev.filter(o => o.toLowerCase() !== oldName.toLowerCase());
       return [...filtered, trimmedNew];
     });
+
+    const existingOwner = brandOwners.find(o => o.name.toLowerCase() === oldName.toLowerCase());
+    if (existingOwner) {
+      try {
+        await updateBrandOwner(existingOwner.id, { name: trimmedNew });
+      } catch (err) {
+        console.error('Failed to update brand owner doc in DB:', err);
+      }
+    } else {
+      try {
+        await createBrandOwner({ name: trimmedNew });
+      } catch (err) {
+        console.error('Failed to create brand owner doc in DB:', err);
+      }
+    }
   };
 
-  const handleDeleteBrandOwner = (ownerName: string) => {
+  const handleDeleteBrandOwner = async (ownerName: string) => {
     const target = ownerName.trim().toLowerCase();
     products.forEach(p => {
       const currentOwner = getProductBrandOwner(p);
@@ -543,11 +728,55 @@ export default function PerformanceTrackingView() {
     // also update brands matching ownerName
     setCustomBrands(prev => prev.map(b => b.owner.toLowerCase() === target ? { ...b, owner: '' } : b));
     setCustomBrandOwners(prev => prev.filter(o => o.toLowerCase() !== target));
+
+    const existingOwner = brandOwners.find(o => o.name.toLowerCase() === target);
+    if (existingOwner) {
+      try {
+        await deleteBrandOwner(existingOwner.id);
+      } catch (err) {
+        console.error('Failed to delete brand owner doc from DB:', err);
+      }
+    }
+  };
+
+  const getBrandOwnerImage = (ownerName: string) => {
+    return brandOwners.find(o => o.name.toLowerCase() === ownerName.toLowerCase())?.imageUrl;
+  };
+
+  const handleOwnerImageClick = (ownerName: string) => {
+    setOwnerImageUploadTarget(ownerName);
+    ownerImageInputRef.current?.click();
+  };
+
+  const handleOwnerImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const ownerName = ownerImageUploadTarget;
+    e.target.value = '';
+    if (!file || !ownerName) return;
+
+    try {
+      setUploadingOwnerImageFor(ownerName);
+      await uploadBrandOwnerPicture(ownerName, file);
+    } catch (error) {
+      console.error('Brand owner image upload failed', error);
+    } finally {
+      setUploadingOwnerImageFor(null);
+      setOwnerImageUploadTarget(null);
+    }
   };
 
   // Handle Product pricing update
   const handleSavePricing = (id: string) => {
     if (!hasAccess('Products & Clients', 'edit')) return;
+
+    if (!editHsnCode.trim()) {
+      setSkuError('HSN Code is required.');
+      return;
+    }
+    if (editMrp <= 0) {
+      setSkuError('MRP is required and must be greater than zero.');
+      return;
+    }
 
     const cleanedSku = editSku.trim().toUpperCase();
     const isDuplicate = products.some(p => p.id !== id && p.sku.trim().toUpperCase() === cleanedSku);
@@ -562,6 +791,7 @@ export default function PerformanceTrackingView() {
     updateProduct(id, { 
       name: editName,
       sku: editSku,
+      hsnCode: editHsnCode.trim(),
       packingSize: editPackingSize,
       unit: editUnit,
       onlinePrice: editOnlinePrice,
@@ -599,6 +829,7 @@ export default function PerformanceTrackingView() {
     setEditingProductId(p.id);
     setEditName(p.name);
     setEditSku(p.sku);
+    setEditHsnCode(p.hsnCode || '');
     setEditPackingSize(p.packingSize || '500ml Bottle');
     setEditUnit(p.unit || 'Nos');
     setEditOnlinePrice(p.onlinePrice || 0);
@@ -647,7 +878,14 @@ export default function PerformanceTrackingView() {
     e.preventDefault();
     if (!hasAccess('Products & Clients', 'create')) return;
 
-    if (!prodName || !prodSku) return;
+    if (!prodName || !prodSku || !prodHsnCode.trim()) {
+      setSkuError('HSN Code is required.');
+      return;
+    }
+    if (prodMrp <= 0) {
+      setSkuError('MRP is required and must be greater than zero.');
+      return;
+    }
 
     const cleanedSku = prodSku.trim().toUpperCase();
     const isDuplicate = products.some(p => p.sku.trim().toUpperCase() === cleanedSku);
@@ -667,6 +905,7 @@ export default function PerformanceTrackingView() {
       fd.append('id', prodUploadId);
       fd.append('name', prodName);
       fd.append('sku', prodSku);
+      fd.append('hsnCode', prodHsnCode.trim());
       fd.append('packingSize', prodPackingSize);
       fd.append('unit', prodUnit);
       fd.append('onlinePrice', String(prodOnlinePrice));
@@ -714,6 +953,7 @@ export default function PerformanceTrackingView() {
       addProduct({
         name: prodName,
         sku: prodSku,
+        hsnCode: prodHsnCode.trim(),
         packingSize: prodPackingSize,
         unit: prodUnit,
         onlinePrice: prodOnlinePrice,
@@ -759,6 +999,7 @@ export default function PerformanceTrackingView() {
 
     setProdName('');
     setProdSku('');
+    setProdHsnCode('');
     setProdPackingSize('500ml Bottle');
     setProdUnit('Nos');
     setProdOnlinePrice(12);
@@ -1448,6 +1689,36 @@ export default function PerformanceTrackingView() {
                   />
                 </div>
                 <div>
+                  <label className="block text-[10px] font-bold text-rose-400 mb-1.5 uppercase tracking-wider">MRP (₹):</label>
+                  <input 
+                    type="number" 
+                    placeholder="Maximum Retail Price"
+                    value={prodMrp}
+                    onChange={e => {
+                      const val = parseInt(e.target.value) || 0;
+                      setProdMrp(val);
+                      const off = prodOfferPrice || prodOnlinePrice;
+                      if (val > 0 && off > 0) {
+                        setProdDiscount(Math.max(0, Math.round(((val - off) / val) * 100)));
+                      }
+                    }}
+                    className="w-full text-xs p-2.5 bg-[#141418] border border-slate-800 text-slate-205 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    min="1"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 mb-1.5 uppercase tracking-wider">HSN CODE:</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 330499"
+                    value={prodHsnCode}
+                    onChange={e => setProdHsnCode(e.target.value)}
+                    className="w-full text-xs p-2.5 bg-[#141418] border border-slate-800 text-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    required
+                  />
+                </div>
+                <div>
                   <label className="block text-[10px] font-bold text-indigo-400 mb-1.5 uppercase tracking-wider">ONLINE PRICE (₹):</label>
                   <input 
                     type="number" 
@@ -2020,24 +2291,6 @@ export default function PerformanceTrackingView() {
                     <option value="Low Stock">Low Stock</option>
                     <option value="Out of Stock">Out of Stock</option>
                   </select>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-rose-400 mb-1.5 uppercase tracking-wider">MRP (₹):</label>
-                  <input 
-                    type="number" 
-                    placeholder="Maximum Retail Price"
-                    value={prodMrp}
-                    onChange={e => {
-                      const val = parseInt(e.target.value) || 0;
-                      setProdMrp(val);
-                      const off = prodOfferPrice || prodOnlinePrice;
-                      if (val > 0 && off > 0) {
-                        setProdDiscount(Math.max(0, Math.round(((val - off) / val) * 100)));
-                      }
-                    }}
-                    className="w-full text-xs p-2.5 bg-[#141418] border border-slate-800 text-slate-205 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                  />
                 </div>
 
                 <div>
@@ -2855,6 +3108,17 @@ export default function PerformanceTrackingView() {
                         />
                       </div>
                       <div>
+                        <label className="block text-[10px] font-bold text-slate-400 mb-1.5 uppercase tracking-wider">HSN CODE:</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. 330499"
+                          value={editHsnCode}
+                          onChange={e => setEditHsnCode(e.target.value)}
+                          className="w-full text-xs p-2.5 bg-[#141418] border border-slate-800 text-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                          required
+                        />
+                      </div>
+                      <div>
                         <label className="block text-[10px] font-bold text-slate-400 mb-1.5 uppercase tracking-wider">PACKING SIZE:</label>
                         <input 
                           type="text" 
@@ -2871,6 +3135,25 @@ export default function PerformanceTrackingView() {
                           value={editUnit}
                           onChange={e => setEditUnit(e.target.value)}
                           className="w-full text-xs p-2.5 bg-[#141418] border border-slate-800 text-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-rose-400 mb-1.5 uppercase tracking-wider">MRP (₹):</label>
+                        <input 
+                          type="number"
+                          placeholder="Maximum Retail Price"
+                          value={editMrp}
+                          onChange={e => {
+                            const val = parseInt(e.target.value) || 0;
+                            setEditMrp(val);
+                            const off = editOfferPrice || editOnlinePrice;
+                            if (val > 0 && off > 0) {
+                              setEditDiscount(Math.max(0, Math.round(((val - off) / val) * 100)));
+                            }
+                          }}
+                          className="w-full text-xs p-2.5 bg-[#141418] border border-slate-800 text-slate-205 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                          min="1"
                           required
                         />
                       </div>
@@ -3469,23 +3752,6 @@ export default function PerformanceTrackingView() {
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-bold text-rose-400 mb-1.5 uppercase tracking-wider">MRP (₹):</label>
-                        <input 
-                          type="number" 
-                          value={editMrp}
-                          onChange={e => {
-                            const val = parseInt(e.target.value) || 0;
-                            setEditMrp(val);
-                            const off = editOfferPrice || editOnlinePrice;
-                            if (val > 0 && off > 0) {
-                              setEditDiscount(Math.max(0, Math.round(((val - off) / val) * 100)));
-                            }
-                          }}
-                          className="w-full text-xs p-2.5 bg-[#141418] border border-slate-800 text-slate-205 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                        />
-                      </div>
-
-                      <div>
                         <label className="block text-[10px] font-bold text-indigo-400 mb-1.5 uppercase tracking-wider">OFFER PRICE (₹):</label>
                         <input 
                           type="number" 
@@ -3611,6 +3877,22 @@ export default function PerformanceTrackingView() {
       {/* Categories Master Grid view */}
       {productsSubTab === 'categories' && (
         <div className="space-y-6">
+          <input
+            type="file"
+            accept="image/*"
+            ref={categoryImageInputRef}
+            onChange={handleCategoryImageFileChange}
+            className="hidden"
+            id="category-image-upload-input"
+          />
+          {categoryImageError && (
+            <div className="flex items-center justify-between bg-rose-950/30 border border-rose-900/40 text-rose-300 text-xs rounded-xl px-4 py-2.5">
+              <span>{categoryImageError}</span>
+              <button onClick={() => setCategoryImageError(null)} className="text-rose-400 hover:text-white cursor-pointer">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5" id="category-masters-grid">
             {dynamicCategories
               .filter(cat => cat.toLowerCase().includes(masterSearchQuery.toLowerCase()))
@@ -3671,9 +3953,26 @@ export default function PerformanceTrackingView() {
                     <div>
                       <div className="flex items-center justify-between mb-4">
                         <div className="flex items-center gap-2.5">
-                          <div className="w-9 h-9 rounded-xl bg-sky-950/40 border border-sky-800/40 flex items-center justify-center text-sky-400">
-                            <Tag className="w-4 h-4" />
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => hasAccess('Products & Clients', 'edit') && handleCategoryImageClick(cat)}
+                            disabled={!hasAccess('Products & Clients', 'edit') || uploadingCategoryImageFor === cat}
+                            className="w-10 h-10 rounded-xl bg-sky-950/40 border border-sky-800/40 flex items-center justify-center text-sky-400 overflow-hidden shrink-0 cursor-pointer disabled:cursor-default relative group/catimg shadow-sm"
+                            title={hasAccess('Products & Clients', 'edit') ? 'Upload category picture to Firestore DB' : 'Category picture'}
+                          >
+                            {uploadingCategoryImageFor === cat ? (
+                              <RefreshCw className="w-4 h-4 animate-spin text-sky-400" />
+                            ) : getCategoryImage(cat) ? (
+                              <img src={getCategoryImage(cat)} alt={cat} className="w-full h-full object-cover" />
+                            ) : (
+                              <Tag className="w-5 h-5 text-sky-400" />
+                            )}
+                            {hasAccess('Products & Clients', 'edit') && uploadingCategoryImageFor !== cat && (
+                              <div className="absolute inset-0 bg-black/60 opacity-0 group-hover/catimg:opacity-100 transition-opacity flex items-center justify-center">
+                                <Edit className="w-3.5 h-3.5 text-white" />
+                              </div>
+                            )}
+                          </button>
                           {isEditing ? (
                             <input
                               type="text"
@@ -3873,9 +4172,26 @@ export default function PerformanceTrackingView() {
                     <div>
                       <div className="flex items-center justify-between mb-3">
                         <div className="flex items-center gap-2.5">
-                          <div className="w-9 h-9 rounded-xl bg-amber-955/40 border border-amber-800/40 flex items-center justify-center text-amber-400">
-                            <Award className="w-4 h-4" />
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => hasAccess('Products & Clients', 'edit') && handleBrandImageClick(brand.name)}
+                            disabled={!hasAccess('Products & Clients', 'edit') || uploadingBrandImageFor === brand.name}
+                            className="w-10 h-10 rounded-xl bg-amber-955/40 border border-amber-800/40 flex items-center justify-center text-amber-400 overflow-hidden shrink-0 cursor-pointer disabled:cursor-default relative group/brandimg shadow-sm"
+                            title={hasAccess('Products & Clients', 'edit') ? 'Upload brand picture to Firestore DB' : 'Brand picture'}
+                          >
+                            {uploadingBrandImageFor === brand.name ? (
+                              <RefreshCw className="w-4 h-4 animate-spin text-amber-400" />
+                            ) : getBrandImage(brand.name) ? (
+                              <img src={getBrandImage(brand.name)} alt={brand.name} className="w-full h-full object-cover" />
+                            ) : (
+                              <Award className="w-5 h-5 text-amber-400" />
+                            )}
+                            {hasAccess('Products & Clients', 'edit') && uploadingBrandImageFor !== brand.name && (
+                              <div className="absolute inset-0 bg-black/60 opacity-0 group-hover/brandimg:opacity-100 transition-opacity flex items-center justify-center">
+                                <Edit className="w-3.5 h-3.5 text-white" />
+                              </div>
+                            )}
+                          </button>
                           {isEditing ? (
                             <div className="space-y-2">
                               <input
@@ -4087,9 +4403,26 @@ export default function PerformanceTrackingView() {
                     <div>
                       <div className="flex items-center justify-between mb-4">
                         <div className="flex items-center gap-2.5">
-                          <div className="w-9 h-9 rounded-xl bg-emerald-950/40 border border-emerald-800/40 flex items-center justify-center text-emerald-400">
-                            <Building2 className="w-4 h-4" />
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => hasAccess('Products & Clients', 'edit') && handleOwnerImageClick(owner)}
+                            disabled={!hasAccess('Products & Clients', 'edit') || uploadingOwnerImageFor === owner}
+                            className="w-10 h-10 rounded-xl bg-emerald-950/40 border border-emerald-800/40 flex items-center justify-center text-emerald-400 overflow-hidden shrink-0 cursor-pointer disabled:cursor-default relative group/ownerimg shadow-sm"
+                            title={hasAccess('Products & Clients', 'edit') ? 'Upload brand owner picture to Firestore DB' : 'Brand Owner picture'}
+                          >
+                            {uploadingOwnerImageFor === owner ? (
+                              <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
+                            ) : getBrandOwnerImage(owner) ? (
+                              <img src={getBrandOwnerImage(owner)} alt={owner} className="w-full h-full object-cover" />
+                            ) : (
+                              <Building2 className="w-5 h-5 text-emerald-400" />
+                            )}
+                            {hasAccess('Products & Clients', 'edit') && uploadingOwnerImageFor !== owner && (
+                              <div className="absolute inset-0 bg-black/60 opacity-0 group-hover/ownerimg:opacity-100 transition-opacity flex items-center justify-center">
+                                <Edit className="w-3.5 h-3.5 text-white" />
+                              </div>
+                            )}
+                          </button>
                           {isEditing ? (
                             <input
                               type="text"
@@ -4222,6 +4555,28 @@ export default function PerformanceTrackingView() {
         </div>
       )}
 
+      <input
+        type="file"
+        ref={categoryImageInputRef}
+        onChange={handleCategoryImageFileChange}
+        accept="image/*"
+        className="hidden"
+      />
+      <input
+        type="file"
+        ref={brandImageInputRef}
+        onChange={handleBrandImageFileChange}
+        accept="image/*"
+        className="hidden"
+      />
+      <input
+        type="file"
+        ref={ownerImageInputRef}
+        onChange={handleOwnerImageFileChange}
+        accept="image/*"
+        className="hidden"
+      />
+
       {/* Master Creation Modals */}
       {showAddMasterModal && (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -4255,21 +4610,147 @@ export default function PerformanceTrackingView() {
                 />
               </div>
 
+              {showAddMasterModal === 'category' && (
+                <div className="space-y-3 border-t border-slate-800/60 pt-3">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-404 mb-1.5 uppercase tracking-wider">Category Description (Optional)</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Premium eco-friendly cleaning solutions"
+                      value={newMasterCategoryDescription}
+                      onChange={e => setNewMasterCategoryDescription(e.target.value)}
+                      className="w-full text-xs p-2.5 bg-[#0d0d10] border border-slate-800 text-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-sky-400 mb-1.5 uppercase tracking-wider">Category Picture (Single Source in Firestore DB)</label>
+                    <div className="flex items-center gap-3 bg-[#0d0d10] p-3 border border-slate-800 rounded-xl">
+                      {newMasterCategoryPreview ? (
+                        <img src={newMasterCategoryPreview} alt="Preview" className="w-12 h-12 object-cover rounded-lg border border-slate-700 shrink-0" />
+                      ) : (
+                        <div className="w-12 h-12 rounded-lg bg-sky-950/40 border border-sky-800/40 flex items-center justify-center text-sky-400 shrink-0">
+                          <Tag className="w-5 h-5 text-sky-400" />
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={e => {
+                            const f = e.target.files?.[0];
+                            if (f) {
+                              setNewMasterCategoryFile(f);
+                              setNewMasterCategoryPreview(URL.createObjectURL(f));
+                            }
+                          }}
+                          className="w-full text-[11px] text-slate-400 file:mr-2 file:py-1 file:px-2 file:rounded-md file:border-0 file:text-[10px] file:font-bold file:bg-sky-950 file:text-sky-300 hover:file:bg-sky-900 transition file:cursor-pointer"
+                        />
+                        <span className="text-[9px] text-slate-500 block">Category picture stored directly in Firestore product_categories table</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {showAddMasterModal === 'brand' && (
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-404 mb-1.5 uppercase tracking-wider">Brand Owner</label>
-                  <select
-                    value={newMasterOwner}
-                    onChange={e => setNewMasterOwner(e.target.value)}
-                    className="w-full text-xs p-2.5 bg-[#0d0d10] border border-slate-800 text-slate-205 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
-                  >
-                    <option value="">-- Select Owner --</option>
-                    {dynamicBrandOwners.map(o => (
-                      <option key={o} value={o}>{o}</option>
-                    ))}
-                    <option value="Generic Owner">Generic Owner (Default)</option>
-                  </select>
-                  <p className="text-[9px] text-slate-500 mt-1.5">If the brand owner is not listed, add them in the Brand Owner tab first.</p>
+                <div className="space-y-3 border-t border-slate-800/60 pt-3">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-404 mb-1.5 uppercase tracking-wider">Brand Owner</label>
+                    <select
+                      value={newMasterOwner}
+                      onChange={e => setNewMasterOwner(e.target.value)}
+                      className="w-full text-xs p-2.5 bg-[#0d0d10] border border-slate-800 text-slate-205 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+                    >
+                      <option value="">-- Select Owner --</option>
+                      {dynamicBrandOwners.map(o => (
+                        <option key={o} value={o}>{o}</option>
+                      ))}
+                      <option value="Generic Owner">Generic Owner (Default)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-404 mb-1.5 uppercase tracking-wider">Brand Description (Optional)</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Premium hygiene and surface cleaners"
+                      value={newMasterBrandDescription}
+                      onChange={e => setNewMasterBrandDescription(e.target.value)}
+                      className="w-full text-xs p-2.5 bg-[#0d0d10] border border-slate-800 text-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-amber-400 mb-1.5 uppercase tracking-wider">Brand Picture (Single Source in Firestore DB)</label>
+                    <div className="flex items-center gap-3 bg-[#0d0d10] p-3 border border-slate-800 rounded-xl">
+                      {newMasterBrandPreview ? (
+                        <img src={newMasterBrandPreview} alt="Preview" className="w-12 h-12 object-cover rounded-lg border border-slate-700 shrink-0" />
+                      ) : (
+                        <div className="w-12 h-12 rounded-lg bg-amber-955/40 border border-amber-800/40 flex items-center justify-center text-amber-400 shrink-0">
+                          <Award className="w-5 h-5 text-amber-400" />
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={e => {
+                            const f = e.target.files?.[0];
+                            if (f) {
+                              setNewMasterBrandFile(f);
+                              setNewMasterBrandPreview(URL.createObjectURL(f));
+                            }
+                          }}
+                          className="w-full text-[11px] text-slate-400 file:mr-2 file:py-1 file:px-2 file:rounded-md file:border-0 file:text-[10px] file:font-bold file:bg-amber-950 file:text-amber-300 hover:file:bg-amber-900 transition file:cursor-pointer"
+                        />
+                        <span className="text-[9px] text-slate-500 block">Brand picture stored directly in Firestore product_brands table</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {showAddMasterModal === 'owner' && (
+                <div className="space-y-3 border-t border-slate-800/60 pt-3">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-404 mb-1.5 uppercase tracking-wider">Owner Notes/Description (Optional)</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Parent corporate entity"
+                      value={newMasterOwnerDescription}
+                      onChange={e => setNewMasterOwnerDescription(e.target.value)}
+                      className="w-full text-xs p-2.5 bg-[#0d0d10] border border-slate-800 text-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-emerald-400 mb-1.5 uppercase tracking-wider">Brand Owner Logo/Picture (Single Source in Firestore DB)</label>
+                    <div className="flex items-center gap-3 bg-[#0d0d10] p-3 border border-slate-800 rounded-xl">
+                      {newMasterOwnerPreview ? (
+                        <img src={newMasterOwnerPreview} alt="Preview" className="w-12 h-12 object-cover rounded-lg border border-slate-700 shrink-0" />
+                      ) : (
+                        <div className="w-12 h-12 rounded-lg bg-emerald-950/40 border border-emerald-800/40 flex items-center justify-center text-emerald-400 shrink-0">
+                          <Building2 className="w-5 h-5 text-emerald-400" />
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={e => {
+                            const f = e.target.files?.[0];
+                            if (f) {
+                              setNewMasterOwnerFile(f);
+                              setNewMasterOwnerPreview(URL.createObjectURL(f));
+                            }
+                          }}
+                          className="w-full text-[11px] text-slate-400 file:mr-2 file:py-1 file:px-2 file:rounded-md file:border-0 file:text-[10px] file:font-bold file:bg-emerald-950 file:text-emerald-300 hover:file:bg-emerald-900 transition file:cursor-pointer"
+                        />
+                        <span className="text-[9px] text-slate-500 block">Brand Owner logo stored directly in Firestore product_brand_owners table</span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -4281,13 +4762,22 @@ export default function PerformanceTrackingView() {
                   Cancel
                 </button>
                 <button
-                  onClick={() => {
+                  onClick={async () => {
                     if (showAddMasterModal === 'category') {
-                      handleAddCategory(newMasterName);
+                      await handleAddCategory(newMasterName, newMasterCategoryDescription, newMasterCategoryFile);
+                      setNewMasterCategoryFile(null);
+                      setNewMasterCategoryPreview('');
+                      setNewMasterCategoryDescription('');
                     } else if (showAddMasterModal === 'brand') {
-                      handleAddBrand(newMasterName, newMasterOwner || 'Generic Owner');
+                      await handleAddBrand(newMasterName, newMasterOwner || 'Generic Owner', newMasterBrandDescription, newMasterBrandFile);
+                      setNewMasterBrandFile(null);
+                      setNewMasterBrandPreview('');
+                      setNewMasterBrandDescription('');
                     } else if (showAddMasterModal === 'owner') {
-                      handleAddBrandOwner(newMasterName);
+                      await handleAddBrandOwner(newMasterName, newMasterOwnerDescription, newMasterOwnerFile);
+                      setNewMasterOwnerFile(null);
+                      setNewMasterOwnerPreview('');
+                      setNewMasterOwnerDescription('');
                     }
                     setShowAddMasterModal(null);
                   }}

@@ -109,6 +109,7 @@
         "id": { "type": "string" },
         "name": { "type": "string" },
         "sku": { "type": "string" },
+        "hsnCode": { "type": "string" },
         "packingSize": { "type": "string" },
         "unit": { "type": "string" },
         "onlinePrice": { "type": "number" },
@@ -141,6 +142,23 @@
         "videos": { "type": "array" }
       },
       "required": ["id", "name", "sku", "onlinePrice"]
+    },
+    "FormatInvoice": {
+      "title": "FormatInvoice",
+      "description": "Independent company configuration used for invoice presentation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "companyName": { "type": "string" },
+        "addressess": { "type": "string" },
+        "addressess1": { "type": "string" },
+        "mobileNumber": { "type": "string" },
+        "customerCareNumber": { "type": "string" },
+        "customerCareEmail": { "type": "string" },
+        "webAddress": { "type": "string" },
+        "defaultSelection": { "type": "boolean" }
+      },
+      "required": ["id", "companyName", "addressess", "addressess1", "mobileNumber", "customerCareNumber", "customerCareEmail", "webAddress", "defaultSelection"]
     },
     "CustomerPerformance": {
       "title": "CustomerPerformance",
