@@ -192,7 +192,6 @@ export class CommissionTransactionRepository extends BaseRepository<CommissionTr
     super('commission_transactions');
   }
 }
-
 export const userRepository = new UserRepository();
 export const productRepository = new ProductRepository();
 export const shoppingRepository = new ShoppingRepository();
@@ -219,5 +218,4 @@ export const paymentGatewaySettingRepository = new PaymentGatewaySettingReposito
 export const partnerLevelRepository = new PartnerLevelRepository();
 export const commissionRuleRepository = new CommissionRuleRepository();
 export const commissionTransactionRepository = new CommissionTransactionRepository();
-
 
